@@ -43,6 +43,7 @@ from .steps import (
     Exit,
     Line,
     Loop,
+    RTurn,
     Resolved,
     Roll,
     StallTurn,
@@ -187,6 +188,17 @@ def _position(desc: Description, resolved: Resolved) -> p.Position:
     return p.Position.END if resolved.reverses else p.Position.CENTRE
 
 
+def _moves_in_depth(resolved: Resolved) -> bool:
+    """Whether the figure flies a level turn, the only catalogue shape that travels in depth.
+
+    The rolling circles (group 22) fly one level 360 degree turn, so their path runs towards
+    and away from the pilot and crosses the back wall of the box as the layout places it.
+    They take the F27 rolling circle's ``relax_back``. The J cross-box members also travel in
+    depth but keep it False (see families_j); every other catalogue figure stays in its plane.
+    """
+    return any(isinstance(item, RTurn) for item in resolved.items)
+
+
 def _figure(desc: Description, resolved: Resolved) -> a.Figure:
     name, short_name = catalogue_names(desc)
     info = ManInfo.build(
@@ -204,11 +216,13 @@ def _figure(desc: Description, resolved: Resolved) -> a.Figure:
             elements=centre_marks(create_elements(resolved.items, linked=True), desc.group),
             ndmps={option_name(group): [values, [-v for v in values]] for group, values in mirror.items()}
             | figure_ndmps(resolved.items),
+            relax_back=_moves_in_depth(resolved),
         )
     return a.Figure(
         info=info,
         elements=centre_marks(create_elements(resolved.items, linked=False), desc.group),
         ndmps=figure_ndmps(resolved.items),
+        relax_back=_moves_in_depth(resolved),
     )
 
 

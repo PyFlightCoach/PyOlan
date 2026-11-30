@@ -3241,3 +3241,31 @@ def test_pq_almost_8_half_roll_is_integrated_in_the_stated_half_loop():
 def test_pq_almost_8_is_strict(text, words):
     with pytest.raises(F3AParseError, match=words):
         parse_f3a_description(text)
+
+
+RULEBOOK = json.loads((Path(__file__).parent / "data" / "f3a" / "rulebook_2026.json").read_text())
+
+
+def _members(parsed):
+    return parsed.figures if isinstance(parsed, a.Option) else [parsed]
+
+
+def test_relax_back_is_set_for_the_rolling_circles_only():
+    """The rolling circles (group 22) travel in depth, so they take the F27 rolling circle's
+    relax_back (V-D1, decided 2026-11-30). Every other catalogue figure keeps False, the J
+    cross-box members included (families_j: they stay as P27's top hat, with the back wall)."""
+    flagged, unflagged = set(), set()
+    for entry in RULEBOOK:
+        for member in _members(_parse_f3a_description(entry["text"], entry["number"], entry.get("k"))):
+            (flagged if member.relax_back else unflagged).add(entry["number"])
+    assert flagged == {f"22.{n}" for n in range(1, 13)}
+    assert flagged.isdisjoint(unflagged)
+    assert {"J.1", "J.15", "01.1"} <= unflagged
+    # the mirror option (circle direction) is one figure's ndmps, so the flag is on that figure
+    assert _parse_f3a_description("Rolling circle with 4 rolls outside (K5)", "22.11").relax_back
+
+
+def test_relax_back_stays_false_on_both_j_cross_box_members():
+    cross_box = _members(_parse_f3a_description(*next(
+        (e["text"], e["number"]) for e in RULEBOOK if e["number"] == "J.15")))
+    assert len(cross_box) == 2 and not any(member.relax_back for member in cross_box)
