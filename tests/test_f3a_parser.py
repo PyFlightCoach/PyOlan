@@ -812,11 +812,38 @@ def _rolled_pieces(text: str) -> tuple[list[str], list[int]]:
 
 def test_hourglass_top_line_is_shorter_than_the_45_degree_legs():
     # decided 2026-11-18: the top line need not match the 45 degree legs
-    top = "(0.7071067811865476*(line_length-(2*loop_radius)))"
+    top = "max((0.7071067811865476*(line_length-(2*loop_radius))),10)"
     fig = parse_f3a_description("Hourglass")
     assert [e.kwargs.get("length") for e in fig.elements if e.kind == "line"] == [None, top, None]
     fig = parse_f3a_description("Hourglass (middle entry, top first)")
     assert [e.kwargs.get("length") for e in fig.elements if e.kind == "line"].count(top) == 2
+
+
+@pytest.mark.parametrize(
+    "text", ["13.1 Hourglass (K4)", "13.7 Hourglass (middle entry, top first) (K4)", "13.19 Hourglass (top entry) (K4)"]
+)
+def test_hourglass_top_line_is_never_negative(text, mb):
+    # With loops too big for the legs (line_length < 2*loop_radius, as the F3A template
+    # defaults since 2026-11-24) the top line keeps a 10 m floor, so the template runs
+    # forwards and serialises; with room for it, the triangles are alike.
+    mdef = mb.create_mdef(parse_f3a_description(text))
+    tops = [ed for ed in mdef.eds if ed.Kind.__name__ == "Line" and "max(" in str(ed.props.get("length"))]
+    assert tops
+    for sizes, expected in [
+        (dict(line_length=94, loop_radius=51), 10),
+        (dict(line_length=150, loop_radius=40), 0.7071067811865476 * 70),
+    ]:
+        md = mdef.set_mps(**sizes) if hasattr(mdef, "set_mps") else mdef
+        for name, value in sizes.items():
+            md.mps.data[name].defaul = value
+        for ed in tops:
+            assert ed.props["length"](md.mps) == pytest.approx(expected)
+    templates = mdef.create().create_template(
+        g.Transformation(g.Euler(p.Orientation.UPRIGHT, 0, p.Heading.RTOL), g.P0())
+    )
+    st = State.stack(templates, "element")
+    assert np.all(np.diff(st.t) > 0)
+    st.dump(False, True)
 
 
 def test_vertical_eight_waist_roll_is_integrated_into_the_loops():

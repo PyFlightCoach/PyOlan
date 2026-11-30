@@ -10,7 +10,8 @@ Conventions decided per family (checked against the USG drawings):
   base and the exit line. Corners are 3/8, 3/8, 3/8, 3/8 and the two 45 degree
   lines are the same length (one shared ``line_length``), so the figure
   finishes at its entry height. The top line is TOP_LINE long, not the 45 degree
-  legs' length (decided 2026-11-18), so the two triangles look alike. Plural rolls ("half rolls up and down", "down
+  legs' length (decided 2026-11-18), so the two triangles look alike (with a floor
+  when the loops are too big for that, see TOP_LINE). Plural rolls ("half rolls up and down", "down
   and up" from the top) put the same roll on both 45 degree lines, centred on
   the line, where the lines cross as the drawings show.
 - hourglass from the middle (``(middle entry, top first)`` or ``bottom
@@ -72,7 +73,12 @@ HALF_DIAGONAL = f"((line_length-({2 * SQRT2_MINUS_1}*loop_radius))/2)"
 # corners, t = 2.414 loop_radius being the tangent length of a 3/8 loop; less t at
 # each end that is 0.7071*(L - 2*loop_radius). With it the top triangle is the
 # same size as the lower one, whose "base" is the gap between the entry and exit.
-TOP_LINE = "(0.7071067811865476*(line_length-(2*loop_radius)))"
+# That needs line_length >= 2*loop_radius; below it (the F3A template defaults since
+# 2026-11-24 are 94 m lines and 51 m loops) the line would be negative and the template
+# would run backwards, so it is never shorter than TOP_LINE_MIN metres. The line has no
+# comparison, so the floor changes the drawing, not what is judged.
+TOP_LINE_MIN = 10
+TOP_LINE = f"max((0.7071067811865476*(line_length-(2*loop_radius))),{TOP_LINE_MIN})"
 
 _BOTH_RE = re.compile(r"^(?P<roll>.+? rolls) (?P<dirs>up and down|down and up)$")
 _ONE_RE = re.compile(r"^(?P<roll>.+?) (?P<dir>up|down)$")
