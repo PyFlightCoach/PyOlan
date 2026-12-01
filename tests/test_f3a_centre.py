@@ -124,6 +124,18 @@ def test_vertical_eight_marks_each_crossing():
     assert kinds(figures("14.7")[0]) == ["T", "loop*", "T", "loop*", "T"]
 
 
+def test_vertical_eight_marks_the_top_and_bottom_inside_a_loop():
+    # review 2026-12-01 (14.5, 14.9): the top of the top loop and the bottom of the bottom
+    # loop too. Where they fall inside a loop (a 7/8 loop from the middle), the loop is split
+    # there into two loops, so the boundary between them is marked.
+    k = kinds(figures("14.9")[0])
+    assert k == ["T", "loop", "T", "loop", "loop", "T", "loop", "loop", "T", "loop", "T"]
+    assert kinds(figures("14.5")[0]).count("T") == 5  # start, crossing, top, crossing, end
+    # the two 7/8 loops are still 7/8 of a turn each, in two pieces (the 1/8 rolling loop beside them)
+    turns = [e.args[0] for e in figures("14.9")[0].elements if isinstance(e, a.PE) and e.kind == "loop"]
+    assert sum(abs(t) for t in turns if isinstance(t, float)) == pytest.approx((2 * 7 / 4 + 1 / 4) * np.pi)
+
+
 def test_knife_edge_loop_marks_the_loop_not_the_entry_rolls():
     # review 2026-12-01: "the centre points should be at the start and end of the loop, not the
     # rolls before and after it. Also the loop itself should be centred."

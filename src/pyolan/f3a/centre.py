@@ -26,6 +26,9 @@ serves every family:
   each run is marked once, at its start: the start of the line up into a stall turn (some
   drift with the wind is allowed in the turn), and the start of each vertical of a double
   key or a half clover.
+- A plain loop whose top or bottom is on the axis away from its middle (the 7/8 loops of a
+  vertical eight entered from the middle) is split there into two loops
+  (``_split_at_apexes``), so that the point is a boundary.
 - Every boundary on the axis is marked, except inside or at the end of a run: the start and
   end of a loop or a humpty, each crossing of a vertical eight, but not the rolls on the
   entry and exit lines of a knife-edge loop, and not the start of a top hat, which is
@@ -91,6 +94,8 @@ class Geometry:
     bounds: np.ndarray  # x at each boundary: before element 0 ... after the last element
     middles: np.ndarray  # x at the middle of each element's path
     spans: np.ndarray  # the largest distance of each element's path from the axis
+    # for each element, the tops and bottoms inside a loop: (fraction of its path, x)
+    apexes: tuple[tuple[tuple[float, float], ...], ...] = ()
 
 
 def _as_roll(pe: a.PE) -> a.PE:
@@ -119,10 +124,11 @@ def _geometry(fig: a.Figure, scale: dict[str, float]) -> Geometry:
     cps = mdef.info.centre_points  # the first builder element of each figure element, then the end
     names = list(mdef.eds.data)
     templates = mdef.create().create_template(mdef.guess_itrans(170, p.Heading.LTOR))
-    xs, paths = [], []
+    xs, zs, paths = [], [], []
     for start, stop in zip(cps[:-1], cps[1:]):
         pos = np.concatenate([templates[n].pos.data for n in names[start:stop]])
         xs.append(pos[:, 0])
+        zs.append(pos[:, 2])
         paths.append(np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pos, axis=0), axis=1))]))
     # the lines and rolls before the first turn and after the last (a knife-edge entry) are not
     # part of the shape; a figure that is only lines and rolls is all shape
@@ -133,12 +139,63 @@ def _geometry(fig: a.Figure, scale: dict[str, float]) -> Geometry:
         bounds=np.array([x[0] for x in xs] + [xs[-1][-1]]) - axis,
         middles=np.array([np.interp(path[-1] / 2, path, x) for x, path in zip(xs, paths)]) - axis,
         spans=np.array([np.abs(x - axis).max() for x in xs]),
+        apexes=tuple(
+            _apexes(x - axis, z, path) if pe.kind == "loop" else () for pe, x, z, path in zip(pes, xs, zs, paths)
+        ),
     )
+
+
+def _apexes(x: np.ndarray, z: np.ndarray, path: np.ndarray) -> tuple[tuple[float, float], ...]:
+    """The tops and bottoms of a loop inside it (not at its ends): (fraction of its path, x)."""
+    dz = np.diff(z)
+    turns = [j for j in range(1, len(dz)) if dz[j - 1] * dz[j] < 0]
+    out = [(float(path[j] / path[-1]), float(x[j])) for j in turns]
+    return tuple((f, xj) for f, xj in out if 0.02 < f < 0.98)
+
+
+@functools.lru_cache(maxsize=4096)
+def _shapes(fig_json: str) -> tuple[Geometry, ...]:
+    fig = a.Figure.model_validate_json(fig_json)
+    return tuple(_geometry(fig, scale) for scale in SIZES)
+
+
+QUARTER = np.pi / 4  # a loop is split at a whole number of eighths of a turn
+SPLIT_KWARGS = {"rolls", "rollangle", "rollposition", "rolltypes"}  # a loop with a roll is not split
+
+
+def _split_at_apexes(fig: a.Figure) -> a.Figure:
+    """The figure with each plain loop split where its top or bottom is on the axis.
+
+    A centred element is centred at its middle. Where the top or bottom of a loop is on the
+    axis somewhere else (a vertical eight entered from the middle flies a 7/8 loop), the loop
+    is flown as two loops that meet there, so that the boundary between them can be marked.
+    """
+    shapes = _shapes(fig.model_dump_json())
+    pes = [pe for pe in fig.elements if not isinstance(pe, int)]
+    out: list[a.PE] = []
+    for k, pe in enumerate(pes):
+        angle = pe.args[0] if pe.kind == "loop" and pe.args else None
+        if not isinstance(angle, int | float) or SPLIT_KWARGS & set(pe.kwargs):
+            out.append(pe)
+            continue
+        cuts = []
+        for f0, x0 in shapes[0].apexes[k]:
+            other = [x1 for f1, x1 in shapes[1].apexes[k] if abs(f1 - f0) < 0.05]
+            if abs(f0 - 0.5) < 0.05 or abs(x0) > TOLERANCE or not other or abs(other[0]) > TOLERANCE:
+                continue  # its middle (the element is centred), or beside the axis
+            cut = round(f0 * abs(angle) / QUARTER) * QUARTER
+            if 0 < cut < abs(angle):
+                cuts.append(cut)
+        done = 0.0
+        for cut in sorted(set(cuts)) + [abs(angle)]:
+            out.append(pe.model_copy(update=dict(args=[float(np.sign(angle) * (cut - done)), *pe.args[1:]])))
+            done = cut
+    return fig.model_copy(update=dict(elements=out))
 
 
 def _on_axis(fig: a.Figure) -> Marks:
     """The marks on the figure's axis of symmetry (see the module docstring)."""
-    shapes = [_geometry(fig, scale) for scale in SIZES]
+    shapes = _shapes(fig.model_dump_json())
     bounds = np.all([np.abs(s.bounds) <= TOLERANCE for s in shapes], axis=0)
     middles = np.all([np.abs(s.middles) <= TOLERANCE for s in shapes], axis=0)
     along = np.all([s.spans <= TOLERANCE for s in shapes], axis=0)
@@ -188,7 +245,11 @@ def centre_marks(fig: a.Figure, group: str | None) -> a.Figure:
     pes = [pe for pe in fig.elements if not isinstance(pe, int)]
     if group is None or not group.isdigit() or not pes or group.zfill(2) in WHOLE_FIGURE:
         return fig
-    centred, bounds = _marks(fig.model_copy(update=dict(elements=pes)).model_dump_json(), group.zfill(2))
+    unmarked = fig.model_copy(update=dict(elements=pes))
+    if group.zfill(2) not in RULES:
+        unmarked = _split_at_apexes(unmarked)
+        pes = [pe for pe in unmarked.elements if not isinstance(pe, int)]
+    centred, bounds = _marks(unmarked.model_dump_json(), group.zfill(2))
     out: list[a.PE | int] = []
     for i, pe in enumerate(pes):
         if i in bounds:
