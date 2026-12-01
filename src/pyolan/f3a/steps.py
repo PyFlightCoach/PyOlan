@@ -162,11 +162,22 @@ class CrossBox:
 
 
 @dataclass
+class CrossLoop:
+    """From a vertical line with the wings vertical in the figure plane: a half loop out of
+    the plane, pulled or pushed as stated, into the opposite vertical line (up to down, or
+    down to up) displaced across the box. It is an ordinary pitch loop about the wing,
+    which lies along the box, not a knife-edge loop. Whether it goes in or out follows from
+    the roll direction before it, which is the pilot's choice."""
+
+    pull: bool
+
+
+@dataclass
 class Exit:
     attitude: p.Orientation | None = None
 
 
-Clause = Entry | Line | Roll | Loop | StallTurn | Spin | Turn | CrossBox | Exit
+Clause = Entry | Line | Roll | Loop | StallTurn | Spin | Turn | CrossBox | CrossLoop | Exit
 
 UP = frozenset({Fraction(1, 4)})
 DOWN_LINE = frozenset({Fraction(3, 4)})
@@ -569,6 +580,20 @@ def _fly(
                 flight.zs.append(flight.z)
                 flight.theta = (start + Fraction(1, 2)) % 1
                 items.append(RLoop(angle, False, Fraction(0), Fraction(rise, 4)))
+            case CrossLoop(pull=pull):
+                if flight.theta not in VERTICAL or not isinstance(items[-1], RLine):
+                    raise F3AParseError("a cross-box half loop starts from a vertical line")
+                if not flight.knife_edge():
+                    raise F3AParseError("a cross-box half loop needs the wings vertical in the figure plane")
+                rise = 1 if flight.theta == Fraction(1, 4) else -1
+                angle = (1 if pull else -1) * np.pi
+                start = flight.theta
+                # pitch about the wing, which is along the box: over (or under) and back down
+                flight.frame = _rotate(flight.frame, flight.by, angle)
+                flight.zs.append(flight.z + 0.5 * rise)
+                flight.zs.append(flight.z)
+                flight.theta = (start + Fraction(1, 2)) % 1
+                items.append(RLoop(angle, False, start, Fraction(rise, 2)))
             case StallTurn():
                 if flight.theta != Fraction(1, 4) or not isinstance(items[-1], RLine):
                     raise F3AParseError("a stall turn needs a vertical upline")
