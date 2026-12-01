@@ -39,8 +39,14 @@ serves every family:
   a middle entry hourglass).
 
 The spin (19) keeps a rule of its own (``RULES``): it marks its start. The double Immelmann
-(21) and the figure N (26) have no marks (``WHOLE_FIGURE``). A figure that has no point on
-its axis is marked at its middle element (``_middle``); ``test_f3a_centre`` lists the
+(21) and the figure N (26) have no point that should be on the centre line, so the whole
+figure is centred instead (``CENTRE_PAIR``, review 2026-12-01): two elements are marked
+``centre_pair`` and scoring centres the midpoint of their middles. They are the outermost
+element on each side of the axis among those flown vertically at their middle
+(``_pair``): the two half loops of a double Immelmann (their vertical points), and the two
+uprights of an N (not its entry and exit quarter loops, which reach further out). Where an
+upright is flown up and then down, the first is taken. Any other figure that has no point
+on its axis is marked at its middle element (``_middle``); ``test_f3a_centre`` lists the
 catalogue entries that do.
 Lettered groups (turnarounds and end figures) are not marked.
 """
@@ -49,7 +55,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import schemas.positioning as p
@@ -82,9 +88,10 @@ RULES: dict[str, Callable[[PEs], Marks]] = {
     "19": _start_only,  # the spin: the vertical line is the axis, P27 marks the spin's start
 }
 # Figures whose middle is not a point on their path: the double Immelmann (its middle line
-# moves with the roll rate and the line length) and the figure N. The whole figure is to be
-# centred, which scoring cannot yet express, so they have no marks (review 2026-12-01).
-WHOLE_FIGURE = frozenset({"21", "26"})
+# moves with the roll rate and the line length) and the figure N. The whole figure is
+# centred, at the midpoint of a centre pair (review 2026-12-01, see ``_pair``).
+CENTRE_PAIR = frozenset({"21", "26"})
+VERTICAL = 0.1  # |dx/ds| at an element's middle below which it is flown vertically there
 
 
 @dataclass(frozen=True)
@@ -96,6 +103,9 @@ class Geometry:
     spans: np.ndarray  # the largest distance of each element's path from the axis
     # for each element, the tops and bottoms inside a loop: (fraction of its path, x)
     apexes: tuple[tuple[tuple[float, float], ...], ...] = ()
+    # |dx/ds| at the middle of each element's path: 0 where it is flown vertically there,
+    # nan for an element with no path (a stall turn)
+    slopes: np.ndarray = field(default_factory=lambda: np.array([]))
 
 
 def _as_roll(pe: a.PE) -> a.PE:
@@ -113,7 +123,11 @@ def _as_roll(pe: a.PE) -> a.PE:
 
 def _geometry(fig: a.Figure, scale: dict[str, float]) -> Geometry:
     builder = load_builder()
-    pes = [_as_roll(pe).model_copy(update=dict(centred=False)) for pe in fig.elements if not isinstance(pe, int)]
+    pes = [
+        _as_roll(pe).model_copy(update=dict(centred=False, centre_pair=False))
+        for pe in fig.elements
+        if not isinstance(pe, int)
+    ]
     tagged: list[a.PE | int] = [x for pe in pes for x in (p.MBTags.CENTRE, pe)] + [p.MBTags.CENTRE]
     sizes = {
         k: float(fig.ndmps.get(k, builder.mps.data[k].defaul)) * f for k, f in scale.items() if k in builder.mps.data
@@ -142,7 +156,19 @@ def _geometry(fig: a.Figure, scale: dict[str, float]) -> Geometry:
         apexes=tuple(
             _apexes(x - axis, z, path) if pe.kind == "loop" else () for pe, x, z, path in zip(pes, xs, zs, paths)
         ),
+        slopes=np.array([_slope(x, path) for x, path in zip(xs, paths)]),
     )
+
+
+def _slope(x: np.ndarray, path: np.ndarray) -> float:
+    """|dx/ds| at the middle of an element's path, nan if it has no path."""
+    if len(path) < 2 or path[-1] <= 0:
+        return float("nan")
+    keep = np.concatenate([[True], np.diff(path) > 0])  # drop samples that do not move
+    x, path = x[keep], path[keep]
+    if len(path) < 2:
+        return float("nan")
+    return float(abs(np.interp(path[-1] / 2, path, np.gradient(x, path))))
 
 
 def _apexes(x: np.ndarray, z: np.ndarray, path: np.ndarray) -> tuple[tuple[float, float], ...]:
@@ -230,6 +256,22 @@ def _on_axis(fig: a.Figure) -> Marks:
     return sorted(set(centred)), sorted(set(marked))
 
 
+def _pair(fig: a.Figure) -> tuple[int, int] | None:
+    """The centre pair of a figure with no point on its axis (see the module docstring): on
+    each side of the axis, the outermost element that is vertical at its middle, the first
+    of those within TOLERANCE of the outermost. None unless both sides have one."""
+    shape = _shapes(fig.model_dump_json())[0]
+    vertical = np.nan_to_num(shape.slopes, nan=np.inf) < VERTICAL
+    ends = []
+    for side in (-1, 1):
+        candidates = [k for k in np.flatnonzero(vertical) if side * shape.middles[k] > TOLERANCE]
+        if not candidates:
+            return None
+        outermost = max(side * shape.middles[k] for k in candidates)
+        ends.append(next(int(k) for k in candidates if side * shape.middles[k] >= outermost - TOLERANCE))
+    return min(ends), max(ends)
+
+
 @functools.lru_cache(maxsize=4096)
 def _marks(fig_json: str, group: str) -> Marks:
     fig = a.Figure.model_validate_json(fig_json)
@@ -243,9 +285,14 @@ def _marks(fig_json: str, group: str) -> Marks:
 def centre_marks(fig: a.Figure, group: str | None) -> a.Figure:
     """The figure with the centre marks of a centre figure (none for a lettered group)."""
     pes = [pe for pe in fig.elements if not isinstance(pe, int)]
-    if group is None or not group.isdigit() or not pes or group.zfill(2) in WHOLE_FIGURE:
+    if group is None or not group.isdigit() or not pes:
         return fig
     unmarked = fig.model_copy(update=dict(elements=pes))
+    if group.zfill(2) in CENTRE_PAIR:
+        pair = _pair(unmarked)
+        if pair is None:
+            raise ValueError(f"no centre pair found for figure group {group}")
+        return fig.model_copy(update=dict(elements=[a.centre_pair(pe) if i in pair else pe for i, pe in enumerate(pes)]))
     if group.zfill(2) not in RULES:
         unmarked = _split_at_apexes(unmarked)
         pes = [pe for pe in unmarked.elements if not isinstance(pe, int)]

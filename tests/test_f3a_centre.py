@@ -3,9 +3,9 @@
 Scoring gives a centring deduction only where a figure has centre points (CENTRE
 markers) or centred elements, and charges each one by its angle from the centre line.
 Every centre (numbered) catalogue entry has one, except the double Immelmann (21) and the
-figure N (26), whose middle is not a point on their path (see WHOLE_FIGURE), and all of a
-figure's marks lie on its axis of symmetry; the lettered groups (turnarounds, end figures)
-have none. Where the
+figure N (26), whose middle is not a point on their path: they have a centre pair instead
+(see CENTRE_PAIR), centred at its midpoint. All of a figure's marks lie on its axis of
+symmetry; the lettered groups (turnarounds, end figures) have none. Where the
 known schedules have the same figure the marks agree: P27's humpty marks the start of the
 pull-up, the end of the pull-out and the middle of the half loop
 (packages/FCScoreServer/tests/data/p27.sdef.json).
@@ -21,7 +21,7 @@ import schemas.positioning as p
 from schemas import aresti as a
 
 from pyolan.f3a import parse_f3a_description
-from pyolan.f3a.centre import WHOLE_FIGURE
+from pyolan.f3a.centre import CENTRE_PAIR
 
 RULEBOOK = json.loads((Path(__file__).parent / "data" / "f3a" / "rulebook_2026.json").read_text())
 TEXT = {e["number"]: e for e in RULEBOOK}
@@ -42,8 +42,17 @@ def marks(fig: a.Figure) -> tuple[list[int], list[int]]:
     return tags, centred
 
 
+def pair(fig: a.Figure) -> list[int]:
+    """Indices of the centre_pair elements."""
+    return [i for i, e in enumerate(fig.elements) if isinstance(e, a.PE) and e.centre_pair]
+
+
 def kinds(fig: a.Figure) -> list[str]:
-    return ["T" if isinstance(e, int) else e.kind + ("*" if e.centred else "") for e in fig.elements]
+    """Element kinds: T a centre marker, * centred, + a centre pair end."""
+    return [
+        "T" if isinstance(e, int) else e.kind + ("*" if e.centred else "") + ("+" if e.centre_pair else "")
+        for e in fig.elements
+    ]
 
 
 def test_catalogue_counts():
@@ -55,8 +64,9 @@ def test_centre_entry_is_marked(entry):
     for fig in figures(entry["number"]):
         tags, centred = marks(fig)
         assert fig.info.position == p.Position.CENTRE
-        whole = entry["number"].split(".")[0] in WHOLE_FIGURE
+        whole = entry["number"].split(".")[0] in CENTRE_PAIR
         assert bool(tags or centred) != whole, entry["text"]
+        assert len(pair(fig)) == (2 if whole else 0), entry["text"]
         assert all(e == p.MBTags.CENTRE for e in fig.elements if isinstance(e, int))
 
 
@@ -67,7 +77,7 @@ def test_lettered_entries_are_not_marked():
         except Exception:  # the families not yet implemented
             continue
         for fig in figs:
-            assert marks(fig) == ([], []), entry["number"]
+            assert marks(fig) == ([], []) and pair(fig) == [], entry["number"]
 
 
 def test_humpty_like_p27():
@@ -172,13 +182,49 @@ def test_roll_is_centred_like_p27_roll_combo():
     assert kinds(figures("23.1")[0]) == ["roll*"]
 
 
-def test_double_immelmann_and_figure_n_have_no_marks():
+def test_double_immelmann_pairs_its_half_loops():
     # review 2026-12-01: the middle line of a double Immelmann depends on the roll rate and
-    # the line length, and the figure N has no point on its axis; the whole figure is to be
-    # centred (docs/tasks/f3a-whole-figure-centring.md in the workspace)
-    assert kinds(figures("21.1")[0]) == ["loop", "roll", "line", "loop", "roll"]
+    # the line length, so the whole figure is centred: the midpoint of the vertical points of
+    # its half loops (docs/tasks/f3a-whole-figure-centring.md in the workspace)
+    for number in ("21.1", "21.2", "21.7", "21.12"):
+        assert kinds(figures(number)[0]) == ["loop+", "roll", "line", "loop+", "roll"], number
+
+
+def test_figure_n_pairs_its_uprights():
+    # review 2026-12-01: no point of the N is on its axis; the middles of its two uprights
+    # are paired, not the entry and exit quarter loops, which reach further out
     figs = figures("26.1")  # the only centre entries with options
-    assert len(figs) == 2 and all(marks(fig) == ([], []) for fig in figs)
+    assert len(figs) == 2
+    for fig in figs:
+        assert kinds(fig) == [
+            "loop", "roll+", "stallturn", "loop", "line", "loop", "roll+", "stallturn", "roll", "loop",
+        ]
+    assert kinds(figures("26.5")[0]) == [
+        "loop", "roll+", "loop", "roll", "loop", "roll+", "stallturn", "roll", "loop",
+    ]
+
+
+@pytest.mark.parametrize("number", ["21.1", "26.1", "26.5"])
+def test_builder_makes_one_centre_pair_either_side_of_the_axis(number):
+    from tuning.builders import load_builder
+
+    fig = figures(number)[0]
+    mdef = load_builder("f3a")._create_mdef(fig)
+    assert mdef.info.centre_points == [] and mdef.info.centred_els == []
+    ((first, f0), (second, f1)), = mdef.info.centre_pairs
+    templates = mdef.create().create_template(mdef.guess_itrans(170, p.Heading.LTOR))
+    names = list(mdef.eds.data)
+
+    def x(eid, fac):
+        pos = templates[names[eid]].pos.data
+        path = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pos, axis=0), axis=1))])
+        return np.interp(fac * path[-1], path, pos[:, 0])
+
+    shape = np.concatenate([templates[n].pos.data[:, 0] for n in names[1:-1]])
+    middle = (x(first, f0) + x(second, f1)) / 2
+    # the ends are either side of the middle of the figure, which is inside the figure
+    assert (x(first, f0) - middle) * (x(second, f1) - middle) < 0
+    assert shape.min() < middle < shape.max()
 
 
 def test_double_key_centres_both_verticals():
@@ -253,5 +299,5 @@ def test_marks_lie_on_one_axis(entry):
     for fig in figures(entry["number"]):
         x = mark_positions(fig)
         if not len(x):
-            continue  # WHOLE_FIGURE
+            continue  # CENTRE_PAIR
         assert x.max() - x.min() <= 2 * TOLERANCE, (entry["number"], x.round(1).tolist())
