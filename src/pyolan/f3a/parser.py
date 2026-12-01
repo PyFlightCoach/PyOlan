@@ -211,19 +211,21 @@ def _figure(desc: Description, resolved: Resolved) -> a.Figure:
     )
     mirror = mirror_parameters(resolved.items)
     if mirror:
-        return a.Figure(
+        figure = a.Figure(
             info=info,
-            elements=centre_marks(create_elements(resolved.items, linked=True), desc.group),
+            elements=create_elements(resolved.items, linked=True),
             ndmps={option_name(group): [values, [-v for v in values]] for group, values in mirror.items()}
             | figure_ndmps(resolved.items),
             relax_back=_moves_in_depth(resolved),
         )
-    return a.Figure(
-        info=info,
-        elements=centre_marks(create_elements(resolved.items, linked=False), desc.group),
-        ndmps=figure_ndmps(resolved.items),
-        relax_back=_moves_in_depth(resolved),
-    )
+    else:
+        figure = a.Figure(
+            info=info,
+            elements=create_elements(resolved.items, linked=False),
+            ndmps=figure_ndmps(resolved.items),
+            relax_back=_moves_in_depth(resolved),
+        )
+    return centre_marks(figure, desc.group)
 
 
 # Catalogue entries whose words (the same in the 2026 rulebook and the USG list) contradict

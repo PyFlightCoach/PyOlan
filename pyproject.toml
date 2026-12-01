@@ -9,7 +9,8 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "pydantic>=2.9.2",
-    "flightanalysis>=1.0.0"
+    "flightanalysis>=1.0.0",
+    "fatuning>=1.0.0",
 ]
 
 
