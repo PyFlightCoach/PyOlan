@@ -2,8 +2,10 @@
 
 Scoring gives a centring deduction only where a figure has centre points (CENTRE
 markers) or centred elements, and charges each one by its angle from the centre line.
-Every centre (numbered) catalogue entry has one, and all of a figure's marks lie on its
-axis of symmetry; the lettered groups (turnarounds, end figures) have none. Where the
+Every centre (numbered) catalogue entry has one, except the double Immelmann (21) and the
+figure N (26), whose middle is not a point on their path (see WHOLE_FIGURE), and all of a
+figure's marks lie on its axis of symmetry; the lettered groups (turnarounds, end figures)
+have none. Where the
 known schedules have the same figure the marks agree: P27's humpty marks the start of the
 pull-up, the end of the pull-out and the middle of the half loop
 (packages/FCScoreServer/tests/data/p27.sdef.json).
@@ -19,6 +21,7 @@ import schemas.positioning as p
 from schemas import aresti as a
 
 from pyolan.f3a import parse_f3a_description
+from pyolan.f3a.centre import WHOLE_FIGURE
 
 RULEBOOK = json.loads((Path(__file__).parent / "data" / "f3a" / "rulebook_2026.json").read_text())
 TEXT = {e["number"]: e for e in RULEBOOK}
@@ -52,7 +55,8 @@ def test_centre_entry_is_marked(entry):
     for fig in figures(entry["number"]):
         tags, centred = marks(fig)
         assert fig.info.position == p.Position.CENTRE
-        assert tags or centred, entry["text"]
+        whole = entry["number"].split(".")[0] in WHOLE_FIGURE
+        assert bool(tags or centred) != whole, entry["text"]
         assert all(e == p.MBTags.CENTRE for e in fig.elements if isinstance(e, int))
 
 
@@ -77,8 +81,10 @@ def test_top_hat_centres_the_top_line_only():
     assert "T" not in k and k.count("line*") == 1 and k.index("line*") == len(k) // 2
 
 
-def test_stall_turn_marks_the_turn_once():
-    assert kinds(figures("20.1")[0]) == ["loop", "roll", "stallturn*", "roll", "loop"]
+def test_stall_turn_marks_the_start_of_the_upline():
+    # review 2026-12-01: some drift is allowed in the stall turn, so the start of the line
+    # up into it is centred
+    assert kinds(figures("20.1")[0]) == ["loop", "T", "roll", "stallturn", "roll", "loop"]
 
 
 def test_triangle_like_p25():
@@ -92,6 +98,30 @@ def test_loop_centres_its_start_apex_and_end():
     # review 2026-11-30: "the loop element itself should be centred as well as the start and end"
     assert kinds(figures("01.1")[0]) == ["T", "loop*", "T"]
     assert kinds(figures("01.3")[0]) == ["T", "loop*", "T"]  # the 8 point roll at the apex
+
+
+def test_triangle_closes_with_rolls_on_its_base():
+    # review 2026-12-01 (04.3, 04.25): the rolls need a longer base than the default line
+    # length gives, so the line length is raised (sizes.fit_sizes) and the start and end
+    # are on the axis again
+    assert kinds(figures("04.3")[0]) == ["T", "loop", "line", "loop", "roll*", "loop", "line", "loop", "T"]
+    assert kinds(figures("04.25")[0]) == ["T", "loop", "roll", "loop", "line*", "loop", "roll", "loop", "T"]
+
+
+def test_hourglass_centres_both_diagonals_and_the_top_line():
+    # review 2026-12-01 (13.1, 13.3, 13.7, 13.9): the diagonals cross on the axis
+    assert kinds(figures("13.1")[0]) == ["loop", "line*", "loop", "line*", "loop", "line*", "loop"]
+    assert kinds(figures("13.3")[0]) == ["loop", "roll*", "loop", "line*", "loop", "roll*", "loop"]
+    # middle entry: the entry and exit eighth loops are beside the axis, not centred
+    assert kinds(figures("13.7")[0]) == [
+        "loop", "line", "loop", "line*", "loop", "line*", "loop", "line*", "loop", "line", "loop",
+    ]
+
+
+def test_vertical_eight_marks_each_crossing():
+    # review 2026-12-01 (14.1-14.7): a centre point where the loops change direction
+    assert kinds(figures("14.1")[0]) == ["T", "loop", "T", "loop*", "T", "loop", "T"]
+    assert kinds(figures("14.7")[0]) == ["T", "loop*", "T", "loop*", "T"]
 
 
 def test_knife_edge_loop_marks_the_loop_not_the_entry_rolls():
@@ -116,6 +146,11 @@ def test_square_loop_centres_the_far_side_only():
     assert kinds(figures("05.5")[0]) == ["loop", "line", "loop", "roll*", "loop", "line", "loop"]
 
 
+def test_square_loop_roll_on_the_exit_line_is_below_the_far_side():
+    # review 2026-12-01 (05.1): the fourth half roll is centred on the bottom side
+    assert kinds(figures("05.1")[0]) == ["loop", "roll", "loop", "roll*", "loop", "roll", "loop", "roll*"]
+
+
 def test_spin_start_only_like_p27():
     k = kinds(figures("19.1")[0])
     assert k[0] == "T" and k.count("T") == 1 and not any(x.endswith("*") for x in k)
@@ -125,25 +160,30 @@ def test_roll_is_centred_like_p27_roll_combo():
     assert kinds(figures("23.1")[0]) == ["roll*"]
 
 
-def test_double_immelmann_centres_the_middle_line_like_p25():
-    assert kinds(figures("21.1")[0]) == ["loop", "roll", "line*", "loop", "roll"]
+def test_double_immelmann_and_figure_n_have_no_marks():
+    # review 2026-12-01: the middle line of a double Immelmann depends on the roll rate and
+    # the line length, and the figure N has no point on its axis; the whole figure is to be
+    # centred (docs/tasks/f3a-whole-figure-centring.md in the workspace)
+    assert kinds(figures("21.1")[0]) == ["loop", "roll", "line", "loop", "roll"]
+    figs = figures("26.1")  # the only centre entries with options
+    assert len(figs) == 2 and all(marks(fig) == ([], []) for fig in figs)
 
 
-def test_double_key_centres_the_loop_between_the_verticals():
-    # the verticals are either side of the axis, so a mark on each would be charged however
-    # well the figure is centred (round 3 asked for both verticals: to be confirmed)
+def test_double_key_centres_both_verticals():
+    # review 2026-12-01 (24.1): the verticals are side by side on the axis (the start of the
+    # up line and of the down line), with the 1/4 loop between the 45 degree lines below them
     fig = figures("24.1")[0]
-    assert kinds(fig) == ["loop", "roll", "loop", "roll", "loop*", "roll", "loop", "roll", "loop"]
+    assert kinds(fig) == ["loop", "T", "roll", "loop", "roll", "loop*", "roll", "loop", "T", "roll", "loop"]
 
 
-def test_figure_n_centres_the_45_degree_line():
-    k = kinds(figures("26.1")[0])
-    assert "T" not in k and k.count("line*") == 1
+def test_half_clover_centres_both_verticals():
+    # review 2026-12-01 (29.1): the end of the pull up and the end of the second lobe
+    assert kinds(figures("29.1")[0]) == ["loop", "T", "roll", "loop", "roll*", "loop", "T", "roll", "loop"]
 
 
-def test_option_figures_are_all_marked():
-    figs = figures("26.1")
-    assert len(figs) == 2 and all(any(marks(f)) for f in figs)
+def test_infinite_loop_rolls_are_at_the_crossing():
+    # review 2026-12-01 (27.3): the 4 point roll at the start and the two half rolls at the end
+    assert kinds(figures("27.3")[0]) == ["roll*", "loop", "loop", "roll*", "loop", "loop", "roll*"]
 
 
 def test_builder_derives_centres_like_p27():
@@ -176,10 +216,11 @@ def mark_positions(fig: a.Figure) -> np.ndarray:
     Snaps are flown as rolls, as the marks are chosen (a template snap is straight, so an
     avalanche does not close).
     """
-    from pyolan.f3a.centre import _as_roll, _builder
+    from pyolan.f3a.centre import _as_roll
+    from pyolan.f3a.sizes import builder
 
     fig = fig.model_copy(update=dict(elements=[e if isinstance(e, int) else _as_roll(e) for e in fig.elements]))
-    mdef = _builder()._create_mdef(fig)
+    mdef = builder()._create_mdef(fig)
     templates = mdef.create().create_template(mdef.guess_itrans(170, p.Heading.LTOR))
     names = list(mdef.eds.data)
     xs = [templates[n].pos.data[0, 0] for n in names] + [templates[names[-1]].pos.data[-1, 0]]
@@ -199,4 +240,6 @@ def test_marks_lie_on_one_axis(entry):
 
     for fig in figures(entry["number"]):
         x = mark_positions(fig)
+        if not len(x):
+            continue  # WHOLE_FIGURE
         assert x.max() - x.min() <= 2 * TOLERANCE, (entry["number"], x.round(1).tolist())

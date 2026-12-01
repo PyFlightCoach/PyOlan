@@ -10,10 +10,12 @@ Conventions decided per family (checked against the USG drawings):
   back (path angle 1/8 to 3/4), a vertical downline with a 3/4 point roll and a 1/4
   loop to the exit line. The loops all turn the same way, so the figure is a heart
   (two lobes either side of the verticals) as the drawings show, and it finishes
-  at its entry height because the two verticals and the two 45 degree lines are each
-  as long as one another (line_length). "pull" and "push" are read as the wing
-  attitude at that loop, so the figure's own geometry gives the quarter roll
-  directions: the 3/4 roll after a knife-edge loop makes the following loop a pull
+  at its entry height because the two verticals are as long as one another
+  (line_length). The verticals are on the figure's axis, side by side as the drawings
+  show them, with the 1/4 loop between the 45 degree lines below them: that needs the
+  45 degree lines to be ``KEY_DIAGONAL`` (1.4142 loop radii) long. "pull" and "push"
+  are read as the wing attitude at that loop, so the figure's own geometry gives the
+  quarter roll directions: the 3/4 roll after a knife-edge loop makes the following loop a pull
   (upright) or a push (inverted). The two halves (3/4pt roll, knife-edge loop,
   3/4 roll) are independent mirror options, ``roll_option`` and ``roll_option_2``:
   inside a half the roll directions, the yaw of the loop and the attitude it
@@ -47,6 +49,9 @@ import schemas.positioning as p  # isort: skip
 from .families import Modifiers, family  # isort: skip
 
 Q = Fraction(1, 4)
+# A 5/8 loop from a vertical on the axis ends 1.707 radii to its side, and the 1/4 loop at the
+# bottom starts 0.707 radii from the axis, so the 45 degree line between them crosses 1 radius
+KEY_DIAGONAL = "(1.4142135623730951*loop_radius)"
 _UP_45 = frozenset({Fraction(1, 8)})
 _DOWN_45 = frozenset({Fraction(7, 8)})
 
@@ -112,10 +117,10 @@ def double_key(name: str, mods: Modifiers, phrases: list[str]) -> list[Clause]:
         Line(UP),
         Roll(roll_on(roll1, "up")),
         Loop(Fraction(5, 8), sense=1, knife_edge=True),
-        Line(_DOWN_45),
+        Line(_DOWN_45, length=KEY_DIAGONAL),
         Roll(roll_on(roll2, "down")),
         Loop(Q, sense=1, pull=turn_pull),
-        Line(_UP_45),
+        Line(_UP_45, length=KEY_DIAGONAL),
         Roll(roll_on(roll3, "up"), group=1),
         Loop(Fraction(5, 8), sense=1, knife_edge=True, group=1),
         Line(DOWN_LINE),

@@ -28,13 +28,41 @@ from pyolan.f3a.rolls import parse_roll
 from pyolan.f3a.steps import FREE_VERTICAL
 
 
+SIZES = ("line_length", "loop_radius")
+
+
+def _unsized(fig):
+    """The figure without the sizes the parser fitted to the builder's defaults (sizes.fit_sizes)."""
+    if isinstance(fig, a.Option):
+        return fig.model_copy(update=dict(figures=[_unsized(f) for f in fig.figures]))
+    return fig.model_copy(update=dict(ndmps={k: v for k, v in fig.ndmps.items() if k not in SIZES}))
+
+
+class _Pinned:
+    """A builder that ignores the figure's fitted sizes, so its own defaults are drawn."""
+
+    def __init__(self, builder):
+        self.builder = builder
+
+    def __getattr__(self, name):
+        return getattr(self.builder, name)
+
+    def create_mdef(self, fig, *args, **kwargs):
+        return self.builder.create_mdef(_unsized(fig), *args, **kwargs)
+
+    def _create_mdef(self, fig, *args, **kwargs):
+        return self.builder._create_mdef(_unsized(fig), *args, **kwargs)
+
+
 def _f3a_builder():
     """f3a pinned to its pre-calibration default sizes (30 m/s, 55 m loops, 130 m lines), the
     template the closure and height expectations here were written against; the 2026-11-24
     calibration (Tuning 741437d) shortened the lines so some rolls outgrow their padded lines.
+    The parser now raises a figure's sizes for the calibrated defaults where its rolls need it
+    (sizes.fit_sizes); this builder leaves those out and draws its own.
     """
     builder = load_builder("f3a")
-    return replace(builder, mps=builder.mps.set_values(speed=30.0, loop_radius=55.0, line_length=130.0))
+    return _Pinned(replace(builder, mps=builder.mps.set_values(speed=30.0, loop_radius=55.0, line_length=130.0)))
 
 
 
@@ -359,10 +387,13 @@ def test_triangular_loop_roll_placement():
         parse_f3a_description("Triangular loop with full roll at bottom (from bottom)")
 
 
-def test_square_loop_exit_roll_follows_a_line_and_ends_the_figure():
+def test_square_loop_exit_roll_is_centred_on_the_fourth_side():
+    # review 2026-12-01 (05.1): the fourth half roll is in the middle of the bottom side, in
+    # line with the roll on the far side, so the exit line is a padded side, line_length long
     kinds = _kinds("Square loop with half rolls (K5)")
-    assert kinds == ["loop", "roll", "loop", "roll", "loop", "roll", "loop", "line", "roll"]
-    assert not parse_f3a_description("Square loop with half rolls").elements[-1].kwargs["padded"]
+    assert kinds == ["loop", "roll", "loop", "roll", "loop", "roll", "loop", "roll"]
+    last = parse_f3a_description("Square loop with half rolls").elements[-1]
+    assert last.kwargs["padded"] and last.kwargs["line_length"] == "line_length"
     assert _kinds("Square loop with full snap over top").count("roll") == 1
 
 
@@ -1512,7 +1543,7 @@ def test_g23_reversed_rolls_are_one_padded_roll_with_opposite_stops(text, angles
     (roll,) = fig.elements
     assert roll.kwargs["padded"] is True
     assert roll.args[0] == pytest.approx(angles)
-    assert fig.ndmps == {}
+    assert _unsized(fig).ndmps == {}
 
 
 def test_g23_point_rolls_and_snaps_are_one_centred_roll():
@@ -1681,7 +1712,7 @@ def test_e_integrated_roll_spans_the_first_half_of_the_three_quarter_loop():
 def test_e_knife_edge_figures_have_one_mirror_option_for_rolls_and_loop(text, kinds):
     fig, found = _kinds_e(text)
     assert found == kinds
-    assert set(fig.ndmps) == {"roll_option", "roll_line_length"}
+    assert set(_unsized(fig).ndmps) == {"roll_option", "roll_line_length"}
     plus, minus = fig.ndmps["roll_option"]
     assert minus == [-v for v in plus]
     # the knife-edge loop, and every quarter roll piece of the two rolls
@@ -2300,21 +2331,21 @@ def test_g27_infinite_loop_is_two_half_loops_joined_by_a_45_degree_line_with_the
         assert snaps.kwargs["rolltypes"] == "snap" and snaps.kwargs["padded"]
         assert snaps.args[0] == pytest.approx([2 * np.pi, -2 * np.pi])
         assert snaps.kwargs["line_length"] == "(4.8284*loop_radius)"
-        assert fig.ndmps == {}
+        assert _unsized(fig).ndmps == {}
         assert fig.info.position == p.Position.CENTRE
 
 
 @pytest.mark.parametrize("number", ["27.3", "27.4"])
 def test_g27_infinite_loop_with_rolls_has_four_quarter_rolls_in_and_two_opposite_half_rolls_out(number):
     fig = parse_f3a_description(FIXTURE_BY_NUMBER[number]["description"], number, 6)
-    assert [e.kind for e in fig.elements] == [
-        "roll", "line", "loop", "loop", "roll", "loop", "loop", "line", "roll",
-    ]
-    first, start_line, *_, end_line, last = fig.elements
-    assert first.args[0] == "4x4" and not first.kwargs["padded"]
-    assert start_line.kwargs["length"] == end_line.kwargs["length"] == "roll_line_length"
-    assert last.args[0] == pytest.approx([np.pi, -np.pi])
-    assert fig.ndmps["roll_line_length"].like == "line_length"
+    # review 2026-12-01: the rolls are at the crossing, centred on lines that run the figure's
+    # width (as long as the diagonal), not 20 m lines beside the half loops
+    assert [e.kind for e in fig.elements] == ["roll", "loop", "loop", "roll", "loop", "loop", "roll"]
+    first, *_, last = fig.elements
+    assert first.args[0] == "4x4" and first.kwargs["padded"]
+    assert first.kwargs["line_length"] == last.kwargs["line_length"] == "(4.8284*loop_radius)"
+    assert last.args[0] == pytest.approx([np.pi, -np.pi]) and last.kwargs["padded"]
+    assert "roll_line_length" not in fig.ndmps
 
 
 @pytest.mark.parametrize("number", ["27.1", "27.2", "27.3", "27.4"])
@@ -2638,7 +2669,7 @@ def test_lm_roll_options_are_two_figures():
     half, quarters = option.figures
     assert [e.kind for e in half.elements] == ["loop", "roll", "loop", "line", "loop"]
     assert [e.kind for e in quarters.elements] == ["loop", "roll", "loop", "roll", "loop"]
-    assert not half.ndmps and "roll_option" in quarters.ndmps
+    assert not _unsized(half).ndmps and "roll_option" in quarters.ndmps
     # the 1/4 rolls make the half loop a knife-edge loop
     assert "ke" in _lm_loops(quarters)[1].kwargs and "ke" not in _lm_loops(half)[1].kwargs
     inverted = parse_f3a_description("L.12 Humpty bump with roll options, (half roll up or 1/4 roll up and down) inverted entry (K2)")
@@ -2740,7 +2771,7 @@ def test_k_down_line_has_a_length_of_its_own_for_the_layout():
     )
     for fig in (*plain.figures, *ke.figures):
         assert _down_line_length(fig) == [None, 130.0]
-        assert "line_length" not in fig.ndmps
+        assert "line_length" not in _unsized(fig).ndmps
 
 
 def test_k_entry_heights_give_bottom_to_middle_and_back_as_pairs():
@@ -3112,7 +3143,7 @@ def test_pq_vertical_5_8_loop_vertical_is_the_layouts_to_choose(number):
     rolls = [e for e in fig.elements if e.kind == "roll"]
     assert rolls[0].kwargs["rolltypes"] == "snap" and rolls[0].kwargs["line_length"] == 130.0
     assert "line_length" not in rolls[1].kwargs
-    assert "line_length" not in fig.ndmps
+    assert "line_length" not in _unsized(fig).ndmps
 
 
 def test_pq_vertical_5_8_loop_shape():
@@ -3132,7 +3163,7 @@ def test_pq_vertical_5_8_loop_shape():
     assert [e.args[0] for e in top.elements if e.kind == "loop"] == pytest.approx(
         [-np.pi / 2, -5 * np.pi / 4, -3 * np.pi / 4]
     )
-    assert fig.ndmps == {} and top.ndmps == {}  # roll directions are the pilot's choice
+    assert _unsized(fig).ndmps == {} and _unsized(top).ndmps == {}  # roll directions are the pilot's choice
 
 
 @pytest.mark.parametrize(

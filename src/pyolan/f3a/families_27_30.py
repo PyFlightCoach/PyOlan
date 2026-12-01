@@ -18,7 +18,11 @@ Conventions decided per figure (checked against the USG drawings):
   one roll element whose second roll is the reverse of the first (the builder's
   reversible roll flips the pair). The four 1/4 rolls of 27.3/27.4 are one roll on the
   entry line. The diagonal is ``(4.8284*loop_radius)`` long, which makes the second
-  half loop end at the entry height (the figure starts and ends in the middle).
+  half loop end at the entry height (the figure starts and ends in the middle). Rolls on
+  the entry or exit line are at the crossing, as drawn: the line runs the figure's width,
+  from one half loop to the other (``INFINITE_WIDTH``, as long as the diagonal), with the
+  rolls in its middle, so the figure starts below the far half loop and ends below the
+  near one.
 - Figure H (28): 1/4 loop up, a vertical upline with its 3/4 snap, a stall turn, a
   downline, a 1/4 knife-edge loop, the horizontal knife-edge line with its roll, a
   1/4 knife-edge loop up, an upline, a stall turn, a downline with its 3/4 snap
@@ -89,6 +93,9 @@ DIAGONAL_FACTOR = 2 * (1 + math.sqrt(2))
 DIAGONAL = f"({DIAGONAL_FACTOR:.4f}*loop_radius)"
 DIAGONAL_UNITS = DIAGONAL_FACTOR * 0.5
 DIAGONAL_DOWN = frozenset({Fraction(5, 8)})
+# the entry or exit line from one half loop to the other: the lobes' centres are 1+sqrt(2)
+# loop radii either side of the crossing, so it is as long as the diagonal
+INFINITE_WIDTH = DIAGONAL
 
 
 # the line joining the two lobes of the half clover leaf: two loop radii (one line unit)
@@ -187,6 +194,7 @@ def infinite_loop(steps: _Steps) -> list[Clause]:
     clauses: list[Clause] = [Entry(_entry(steps))]
     steps.take_if(r"past centre")
     if steps.peek() and "consecutive" in steps.peek():
+        clauses.append(Line(LEVEL, length=INFINITE_WIDTH, padded=True))
         clauses.append(Roll(_roll(steps, r"four consecutive 1/4 rolls", "four consecutive 1/4 rolls")))
     half, eighth = Fraction(1, 2), Fraction(1, 8)
     clauses.append(_infinite_loop_loop(steps, half, 1))
@@ -196,6 +204,7 @@ def infinite_loop(steps: _Steps) -> list[Clause]:
     clauses.append(_infinite_loop_loop(steps, eighth, -1))
     clauses.append(_infinite_loop_loop(steps, half, -1))
     if steps.peek() and steps.peek().startswith("two opposite"):
+        clauses.append(Line(LEVEL, length=INFINITE_WIDTH, padded=True))
         clauses.append(Roll(_opposite(steps.take(r"two opposite 1/2 rolls", "two opposite 1/2 rolls").group(0))))
     clauses.append(_exit(steps))
     return clauses

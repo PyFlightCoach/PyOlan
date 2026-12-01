@@ -36,7 +36,9 @@ Conventions decided per family (check against the drawings at review):
   by those lines, not tied to the figure's other lines.
 - square loop (05): four quarter loops in one sense. Legs are numbered in
   flight order (up or down, far side, down or up, exit line); plural rolls go
-  on all four and "over top" or "at bottom" on the far side.
+  on all four and "over top" or "at bottom" on the far side. The exit line is the
+  fourth side, so a roll on it is centred on a side's length (``line_length``), in line
+  with the roll on the far side, not 20 m after the last corner.
 """
 
 from __future__ import annotations
@@ -107,13 +109,15 @@ def _polygon(
     rolls: dict[int, OlanRoll],
     knife_edge: bool = False,
     lengths: dict[int, str] | None = None,
+    padded: frozenset[int] = frozenset(),
 ) -> list[Clause]:
     """A loop of straight legs joined by corner loops, all turning one way.
 
     Legs are numbered from 1 between the corners; the line after the last
     corner is the leg after the last one. Rolls are given by leg number, and
     lengths gives a builder expression (such as "2*loop_radius") for the legs
-    that must have a particular length for the figure to close.
+    that must have a particular length for the figure to close. The legs in padded
+    have their rolls centred on them even at the start or end of the figure (steps.Line).
     """
     lengths = lengths or {}
     quarter = OlanRoll("1/4 roll", require_roll("1/4 roll").roll_arr)
@@ -131,6 +135,7 @@ def _polygon(
                     knife_edge=True if knife_edge else None,
                     label=f"leg {i}",
                     length=lengths.get(i),
+                    padded=i in padded and i in rolls,
                 )
             )
         if i in rolls:
@@ -349,7 +354,8 @@ def square_loop(name: str, mods: Modifiers, phrases: list[str]) -> list[Clause]:
             rolls.update({leg: roll for leg in (1, 2, 3, 4)})
         else:
             raise F3AParseError(f"{name}: unexpected {phrase!r}")
-    return _polygon(mods, _sense(mods), [Fraction(1, 4)] * 4, rolls)
+    # the exit line is the fourth side: a roll on it is in its middle, below or above the far side
+    return _polygon(mods, _sense(mods), [Fraction(1, 4)] * 4, rolls, lengths={4: "line_length"}, padded=frozenset({4}))
 
 
 def find_family(text: str) -> tuple[Family, str]:

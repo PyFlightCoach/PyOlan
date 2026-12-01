@@ -34,6 +34,7 @@ from .families_27_30 import named_step_clauses
 from .names import catalogue_names
 from .normalise import Description, normalise, split_description
 from .rolls import parse_roll
+from .sizes import fit_sizes
 from .steps import (
     DOWN_LINE,
     UP,
@@ -225,6 +226,9 @@ def _figure(desc: Description, resolved: Resolved) -> a.Figure:
             ndmps=figure_ndmps(resolved.items),
             relax_back=_moves_in_depth(resolved),
         )
+    sizes = fit_sizes(figure)
+    if sizes:
+        figure = figure.model_copy(update=dict(ndmps=figure.ndmps | sizes))
     return centre_marks(figure, desc.group)
 
 

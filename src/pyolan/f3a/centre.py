@@ -11,7 +11,9 @@ is placed.
 The marks are found from the figure's template, built by the F3A builder, so that one rule
 serves every family:
 
-- Snaps are measured as rolls (``_as_roll``), as the template flies a snap straight.
+- The template is built at sizes that let every line hold its rolls (``sizes.fit_sizes``),
+  so that it closes as its expressions intend. Snaps are measured as rolls (``_as_roll``),
+  as the template flies a snap straight.
 - The candidates are each boundary between two figure elements and the middle of each
   figure element (half its path length).
 - The axis is the middle of the figure's extent along the box, from its first turn to its
@@ -21,18 +23,22 @@ serves every family:
   ``SIZES``. A point that is on the axis at one size only is a coincidence of that size
   (for example the middles of the crossing lines of a figure 9).
 - Figure elements that lie along the axis (a vertical line, a stall turn) form a run, and
-  each run is marked once, at its middle: the stall turn of a stall turn, not the lines
-  either side of it.
+  each run is marked once, at its start: the start of the line up into a stall turn (some
+  drift with the wind is allowed in the turn), and the start of each vertical of a double
+  key or a half clover.
+- Every boundary on the axis is marked, except inside or at the end of a run: the start and
+  end of a loop or a humpty, each crossing of a vertical eight, but not the rolls on the
+  entry and exit lines of a knife-edge loop, and not the start of a top hat, which is
+  beside the axis.
 - Every other figure element whose middle is on the axis is centred (a loop at its apex,
-  the roll on the top line of a top hat, both rolls at the crossing of a Cuban eight).
-- The first and last boundaries on the axis are marked, unless they bound a run along the
-  axis: the start and end of a loop or a humpty, but not the rolls on the entry and exit
-  lines of a knife-edge loop, and not the start of a top hat, which is beside the axis.
+  the roll on the top line of a top hat, both rolls at the crossing of a Cuban eight),
+  except a turn that starts or ends a figure entered beside its axis (the eighth loops of
+  a middle entry hourglass).
 
-Families whose axis is not the middle of their extent keep a rule of their own (``RULES``):
-the spin (19) marks its start, the double Immelmann (21) its middle line and the figure N
-(26) its 45 degree line. A figure that has no point on its axis is marked at its middle
-element (``_middle``); ``test_f3a_centre`` lists the catalogue entries that do.
+The spin (19) keeps a rule of its own (``RULES``): it marks its start. The double Immelmann
+(21) and the figure N (26) have no marks (``WHOLE_FIGURE``). A figure that has no point on
+its axis is marked at its middle element (``_middle``); ``test_f3a_centre`` lists the
+catalogue entries that do.
 Lettered groups (turnarounds and end figures) are not marked.
 """
 
@@ -45,6 +51,9 @@ from dataclasses import dataclass
 import numpy as np
 import schemas.positioning as p
 from schemas import aresti as a
+
+from .sizes import builder as load_builder
+from .sizes import fit_sizes
 
 PEs = list[a.PE]
 # (element indices to centre, indices of the boundaries to mark: i is the boundary before element i)
@@ -62,27 +71,17 @@ def _middle(pes: PEs) -> Marks:
     return ([n // 2], []) if n % 2 else ([], [n // 2])
 
 
-def _after_loop(nth: int) -> Callable[[PEs], Marks]:
-    """The element after the nth loop (the 45 degree line of a figure N)."""
-
-    def middle(pes: PEs) -> Marks:
-        loops = [i for i, pe in enumerate(pes) if pe.kind == "loop"]
-        if len(loops) >= nth and loops[nth - 1] + 1 < len(pes):
-            return [loops[nth - 1] + 1], []
-        return _middle(pes)
-
-    return middle
-
-
 def _start_only(pes: PEs) -> Marks:
     return [], [0]
 
 
 RULES: dict[str, Callable[[PEs], Marks]] = {
     "19": _start_only,  # the spin: the vertical line is the axis, P27 marks the spin's start
-    "21": _middle,  # double Immelmann: the middle line, as P25
-    "26": _after_loop(2),  # figure N: the 45 degree line
 }
+# Figures whose middle is not a point on their path: the double Immelmann (its middle line
+# moves with the roll rate and the line length) and the figure N. The whole figure is to be
+# centred, which scoring cannot yet express, so they have no marks (review 2026-12-01).
+WHOLE_FIGURE = frozenset({"21", "26"})
 
 
 @dataclass(frozen=True)
@@ -107,18 +106,15 @@ def _as_roll(pe: a.PE) -> a.PE:
     return pe.model_copy(update=dict(kwargs=pe.kwargs | {"rolltypes": "roll" if types == "snap" else types.replace("s", "r")}))
 
 
-@functools.cache
-def _builder():
-    from tuning.builders import load_builder
-
-    return load_builder("f3a")
-
-
 def _geometry(fig: a.Figure, scale: dict[str, float]) -> Geometry:
-    builder = _builder()
+    builder = load_builder()
     pes = [_as_roll(pe).model_copy(update=dict(centred=False)) for pe in fig.elements if not isinstance(pe, int)]
     tagged: list[a.PE | int] = [x for pe in pes for x in (p.MBTags.CENTRE, pe)] + [p.MBTags.CENTRE]
-    sizes = {k: builder.mps.data[k].defaul * f for k, f in scale.items() if k in builder.mps.data}
+    sizes = {
+        k: float(fig.ndmps.get(k, builder.mps.data[k].defaul)) * f for k, f in scale.items() if k in builder.mps.data
+    }
+    unmarked = fig.model_copy(update=dict(elements=pes))
+    sizes |= fit_sizes(unmarked, sizes)  # the lines hold their rolls at this size too
     mdef = builder._create_mdef(fig.model_copy(update=dict(elements=tagged, ndmps=fig.ndmps | sizes)))
     cps = mdef.info.centre_points  # the first builder element of each figure element, then the end
     names = list(mdef.eds.data)
@@ -146,29 +142,34 @@ def _on_axis(fig: a.Figure) -> Marks:
     bounds = np.all([np.abs(s.bounds) <= TOLERANCE for s in shapes], axis=0)
     middles = np.all([np.abs(s.middles) <= TOLERANCE for s in shapes], axis=0)
     along = np.all([s.spans <= TOLERANCE for s in shapes], axis=0)
+    turning = [pe.kind not in STRAIGHT for pe in fig.elements if not isinstance(pe, int)]
 
     centred: list[int] = []
     marked: list[int] = []
+    runs = []  # (first, last) element of each run along the axis
     i = 0
-    while i < len(along):  # one mark for each run along the axis, at its middle
+    while i < len(along):
         if not along[i]:
             i += 1
             continue
         j = i
         while j + 1 < len(along) and along[j + 1]:
             j += 1
-        mid = (i + j + 1) / 2  # in elements: the run's middle element or boundary
-        if mid == int(mid):
-            marked.append(int(mid))
-        else:
-            centred.append(int(mid))
+        runs.append((i, j))
         i = j + 1
+    # a run is marked at its start: the start of the line up into a stall turn, not the
+    # stall turn, where some drift with the wind is allowed
+    marked += [first for first, _ in runs]
+    inside_run = {k for first, last in runs for k in range(first + 1, last + 2)}
+    marked += [k for k, on in enumerate(bounds) if on and k not in inside_run]
 
-    centred += [i for i, on in enumerate(middles) if on and not along[i]]
-    beside_run = {i for i, on in enumerate(along) if on} | {i + 1 for i, on in enumerate(along) if on}
-    ends = [i for i, on in enumerate(bounds) if on and i not in beside_run]
-    if ends:
-        marked += sorted({ends[0], ends[-1]})
+    n = len(along)  # bounds has n + 1 entries
+    for k, on in enumerate(middles):
+        if not on or along[k]:
+            continue
+        if turning[k] and ((k == 0 and not bounds[0]) or (k == n - 1 and not bounds[n])):
+            continue  # the entry or exit turn of a figure entered beside its axis (13.7)
+        centred.append(k)
     return sorted(set(centred)), sorted(set(marked))
 
 
@@ -185,7 +186,7 @@ def _marks(fig_json: str, group: str) -> Marks:
 def centre_marks(fig: a.Figure, group: str | None) -> a.Figure:
     """The figure with the centre marks of a centre figure (none for a lettered group)."""
     pes = [pe for pe in fig.elements if not isinstance(pe, int)]
-    if group is None or not group.isdigit() or not pes:
+    if group is None or not group.isdigit() or not pes or group.zfill(2) in WHOLE_FIGURE:
         return fig
     centred, bounds = _marks(fig.model_copy(update=dict(elements=pes)).model_dump_json(), group.zfill(2))
     out: list[a.PE | int] = []

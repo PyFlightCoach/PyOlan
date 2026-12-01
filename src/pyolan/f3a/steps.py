@@ -67,6 +67,9 @@ class Line:
     units: float | dict[int, float] | None = None
     # a dict for length or units is keyed by the sense (+1 or -1) of the loop flown just
     # before the line, for a length that depends on which way that loop went
+    # the rolls are centred on the line (padded) though it starts or ends the figure: the
+    # whole line is part of the figure, so it needs a length, and no ROLL_LINE is added
+    padded: bool = False
 
 
 @dataclass
@@ -188,6 +191,7 @@ class RLine:
     free: bool = False  # a vertical line whose length is the layout's to choose (Roll.free_vertical)
     after_loop: bool = False  # the roll starts the line, straight out of the loop (Roll.after_loop)
     before_loop: bool = False  # the roll ends the line, straight into the loop (Roll.before_loop)
+    padded: bool = False  # the rolls are centred on the line at the start or end (Line.padded)
 
     @property
     def roll(self) -> OlanRoll | None:
@@ -446,7 +450,7 @@ def _fly(
 
     for i, clause in enumerate(clauses[1:], start=1):
         match clause:
-            case Line(angles=angles, knife_edge=knife_edge, length=length, units=units):
+            case Line(angles=angles, knife_edge=knife_edge, length=length, units=units, padded=padded):
                 if angles is not None and flight.theta not in angles:
                     if len(items) == 1 and not items[0].rolls:
                         add_loop(_shortest(flight.theta, angles, forward), None, None)
@@ -464,6 +468,10 @@ def _fly(
                 line = current_line(1.0 if units is None else units)
                 if length is not None:
                     line.length = length
+                if padded:
+                    if line.length is None:
+                        raise F3AParseError("a padded line at the start or end of a figure needs a length")
+                    line.padded = True
                 if knife_edge is not None and knife_edge != flight.knife_edge():
                     raise F3AParseError(
                         f"line at path angle {flight.theta} is "
@@ -765,11 +773,12 @@ def figure_ndmps(items: list[Item]) -> dict[str, a.NewComparison]:
     # a roll beside a line of the figure (a knife-edge flight) needs no extra line
     first_roll = (
         last > 0 and isinstance(items[0], RLine) and items[0].rolls
-        and not isinstance(items[1], RLine) and not items[0].before_loop
+        and not isinstance(items[1], RLine) and not items[0].before_loop and not items[0].padded
     )
     end_roll = (
         last > 0 and isinstance(items[last], RLine) and items[last].rolls
         and not isinstance(items[last - 1], RLine) and not items[last].after_loop
+        and not items[last].padded
     )
     # loops with a radius of their own (Loop.radius) are compared with each other
     ndmps = {
@@ -803,7 +812,7 @@ def create_elements(items: list[Item], linked: bool) -> list[a.PE]:
         match item:
             case RLine():
                 # a figure that is only a line is padded: its rolls are centred on it
-                padded = 0 < i < last or last == 0
+                padded = 0 < i < last or last == 0 or item.padded
                 roll = item.roll
                 if roll is not None and item.after_loop:
                     # straight out of the loop, then the rest of the line (if not the end)
@@ -818,7 +827,7 @@ def create_elements(items: list[Item], linked: bool) -> list[a.PE]:
                     rolls = [ref(item.group) for _ in roll.roll_arr] if linked and item.linked else roll.pfc_roll()
                     pes.append(a.roll(rolls, rolltypes=roll.rolltypes(), padded=False))
                 elif roll is not None:
-                    if i == last and i > 0 and not isinstance(items[i - 1], RLine):
+                    if i == last and i > 0 and not isinstance(items[i - 1], RLine) and not item.padded:
                         # F3A: a roll that ends the figure follows a line, and the
                         # figure finishes at the end of the roll
                         pes.append(a.line(length=ROLL_LINE))
@@ -830,7 +839,7 @@ def create_elements(items: list[Item], linked: bool) -> list[a.PE]:
                     if item.free and padded and not extra:
                         extra = {"line_length": FREE_VERTICAL}
                     pes.append(a.roll(rolls, rolltypes=roll.rolltypes(), padded=padded, **extra))
-                    if i == 0 and last > 0 and not isinstance(items[1], RLine):
+                    if i == 0 and last > 0 and not isinstance(items[1], RLine) and not item.padded:
                         # and so does one that starts it
                         pes.append(a.line(length=ROLL_LINE))
                 elif padded:
