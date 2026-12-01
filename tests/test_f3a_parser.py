@@ -2589,13 +2589,9 @@ def _lm_loops(fig):
     return [e for e in fig.elements if e.kind == "loop"]
 
 
-def _lm_stated(entry):
-    """The pulls (True) and pushes (False) in brackets; None where alternatives differ."""
-    import re
-
-    group = re.search(r"\(((?:pull|push)[^)]*)\)", entry["description"]).group(1)
-    triples = [[w.strip() == "pull" for w in alt.split(",")] for alt in group.split(", or ")]
-    return [triples[0][i] if all(t[i] == triples[0][i] for t in triples) else None for i in range(3)]
+def _lm_half_loop_is_across_the_box(fig):
+    """The half loop is a pitch loop (no ke): after a quarter roll it leaves the figure plane."""
+    return "ke" not in _lm_loops(fig)[1].kwargs
 
 
 @pytest.mark.parametrize(
@@ -2606,19 +2602,22 @@ def _lm_stated(entry):
 def test_lm_loops_are_pulled_or_pushed_as_stated(entry):
     from pyolan.f3a.parser import ERRATA
 
-    fig = parse_f3a_description(entry["description"], entry["number"], entry["k"])
-    first, middle, last = _lm_loops(fig)
+    parsed = parse_f3a_description(entry["description"], entry["number"], entry["k"])
     # an errata entry is pulled or pushed as its corrected words say
-    stated = _lm_stated({"description": ERRATA.get(entry["number"], (None, entry["description"]))[1]})
-    # a positive loop angle is a pull
-    assert (first.args[0] > 0) == stated[0]
-    assert (last.args[0] > 0) == stated[2]
-    if "ke" in middle.kwargs:
-        # between two quarter-rolled lines the half loop is flown in knife-edge flight
-        assert middle.kwargs["ke"] == pytest.approx(np.pi / 2)
-        assert "roll_option" in fig.ndmps
-    else:
-        assert stated[1] is None or (middle.args[0] > 0) == stated[1]
+    text = ERRATA.get(entry["number"], (None, entry["description"]))[1]
+    group = re.search(r"\(((?:pull|push)[^)]*)\)", text).group(1)
+    triples = [[w.strip() == "pull" for w in alt.split(",")] for alt in group.split(", or ")]
+    # alternatives for the half loop are one figure each, in the order written; otherwise one figure
+    figures = parsed.figures if isinstance(parsed, a.Option) else [parsed]
+    assert len(figures) == len(triples)
+    for fig, stated in zip(figures, triples):
+        first, middle, last = _lm_loops(fig)
+        # a positive loop angle is a pull
+        assert (first.args[0] > 0) == stated[0]
+        assert (middle.args[0] > 0) == stated[1]
+        assert (last.args[0] > 0) == stated[2]
+        # no knife-edge loop in a humpty bump with stated pulls and pushes
+        assert all("ke" not in e.kwargs for e in _lm_loops(fig))
 
 
 def test_lm_humpty_bump_loops_go_one_way_and_back():
@@ -2670,10 +2669,64 @@ def test_lm_roll_options_are_two_figures():
     assert [e.kind for e in half.elements] == ["loop", "roll", "loop", "line", "loop"]
     assert [e.kind for e in quarters.elements] == ["loop", "roll", "loop", "roll", "loop"]
     assert not _unsized(half).ndmps and "roll_option" in quarters.ndmps
-    # the 1/4 rolls make the half loop a knife-edge loop
-    assert "ke" in _lm_loops(quarters)[1].kwargs and "ke" not in _lm_loops(half)[1].kwargs
+    # the 1/4 rolls leave the wings vertical: the half loop is a pull over the top, across the
+    # box (no knife-edge); the half roll's half loop is in the plane
+    assert [_lm_loops(f)[1].args[0] for f in (half, quarters)] == pytest.approx([np.pi, np.pi])
+    assert not any("ke" in e.kwargs for f in (half, quarters) for e in _lm_loops(f))
+    # both leave upright, as the USG list has it
+    assert half.info.end.orientation == quarters.info.end.orientation == p.Orientation.UPRIGHT
     inverted = parse_f3a_description("L.12 Humpty bump with roll options, (half roll up or 1/4 roll up and down) inverted entry (K2)")
     assert len(inverted.figures) == 2
+    assert [f.info.end.orientation for f in inverted.figures] == [p.Orientation.INVERTED] * 2
+    assert _lm_loops(inverted.figures[1])[1].args[0] == pytest.approx(np.pi)
+
+
+def test_l7_has_one_figure_for_each_of_the_two_half_loops():
+    # (pull, pull, push, or pull, push, push): a pull or a push over the top is not a manparm
+    entry = FIXTURE_BY_NUMBER["L.7"]
+    option = parse_f3a_description(entry["description"], entry["number"], entry["k"])
+    assert isinstance(option, a.Option)
+    pull, push = option.figures
+    for fig, half in ((pull, np.pi), (push, -np.pi)):
+        assert [e.kind for e in fig.elements] == ["loop", "roll", "loop", "roll", "loop"]
+        assert [e.args[0] for e in _lm_loops(fig)] == pytest.approx([np.pi / 2, half, -np.pi / 2])
+        assert not any("ke" in e.kwargs for e in _lm_loops(fig))
+        assert "roll_option" in fig.ndmps
+        assert fig.info.end.orientation == p.Orientation.INVERTED
+    # L.8 (push, pull, pull, or push, push, pull) likewise, from inverted
+    entry = FIXTURE_BY_NUMBER["L.8"]
+    pull, push = parse_f3a_description(entry["description"], entry["number"], entry["k"]).figures
+    assert [_lm_loops(f)[1].args[0] for f in (pull, push)] == pytest.approx([np.pi, -np.pi])
+
+
+def test_m7_pushes_across_the_box_over_the_bottom():
+    # "1/4 roll down, 3/4 roll up (push, push, push)": a push round the bottom, not knife-edge
+    entry = FIXTURE_BY_NUMBER["M.7"]
+    fig = parse_f3a_description(entry["description"], entry["number"], entry["k"])
+    assert isinstance(fig, a.Figure)
+    assert [e.args[0] for e in _lm_loops(fig)] == pytest.approx([-np.pi / 2, -np.pi, -np.pi / 2])
+    assert not any("ke" in e.kwargs for e in _lm_loops(fig))
+    assert "roll_option" in fig.ndmps and fig.info.end.orientation == p.Orientation.UPRIGHT
+
+
+@pytest.mark.parametrize("number", ["L.7", "L.9", "L.11", "M.7", "M.8"])
+def test_lm_quarter_roll_half_loop_moves_across_the_box(number, mb):
+    # the template's half loop goes across the box (world y), where an in-plane one goes along x
+    entry = FIXTURE_BY_NUMBER[number]
+    parsed = parse_f3a_description(entry["description"], entry["number"], entry["k"])
+    fig = (parsed.figures if isinstance(parsed, a.Option) else [parsed])[-1 if number == "L.11" else 0]
+    mdef = mb.create_mdef(fig)
+    mdef.mps.data["roll_option"].defaul = 0
+    attitude = p.Orientation.UPRIGHT if entry["entry_attitude"] == "upright" else p.Orientation.INVERTED
+    templates = mdef.create().create_template(g.Transformation(g.Euler(attitude, 0, p.Heading.RTOL), g.P0()))
+    loops = [ed.name for ed in mdef.eds if ed.Kind.__name__ == "Loop"]
+    half = templates[loops[1]]
+    assert abs(half.pos.y[-1] - half.pos.y[0]) > 50
+    assert abs(half.pos.x[-1] - half.pos.x[0]) < 1
+    # and the figure still leaves heading the opposite way
+    body = State.stack({k: v for k, v in templates.items() if k not in ("entry_line", "exit_line")}, "element")
+    nose = body.att.transform_point(g.PX())
+    assert nose.x[0] * nose.x[-1] < 0
 
 
 def test_lm_group_18_is_unchanged_by_the_turnaround_builder():
