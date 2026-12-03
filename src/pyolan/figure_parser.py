@@ -275,6 +275,11 @@ class OlanFig:
             if not re.fullmatch(r"\d*", digits):
                 raise OlanParseError(f'"{digits}" is not a rolling turn roll count')
             sign = 1 if ofig.chars in ["j", "ji", "jio"] else -1
+            # The turn is a loop about the body's ke axis, so entered inverted it turns
+            # the other way in the world while a roll keeps its sign about the nose:
+            # inwards is the other sign.
+            if rawfig.startswith("-"):
+                sign = -sign
             alternate = ofig.chars in ["joi", "jio"]
             suff_rolls = []
             for digit in digits:
