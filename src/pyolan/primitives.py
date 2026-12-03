@@ -12,6 +12,7 @@ The ofig_re regex combines all the olan letters and matches an olan expression t
 """
 from __future__ import annotations
 
+import keyword
 import re
 from dataclasses import dataclass, field
 from typing import Literal
@@ -66,6 +67,14 @@ class OFig:
     invertable: bool = False
     turnable: int | None = None
 
+    def __post_init__(self):
+        # Schedules use the short names as attributes (and a number is appended to
+        # repeats), so each must be a Python identifier.
+        if not self.short_name.isidentifier() or keyword.iskeyword(self.short_name):
+            raise ValueError(
+                f"short name {self.short_name!r} of {self.name!r} is not a valid attribute name"
+            )
+
     def pattern(self) -> str:
         if not self.invertable:
             return self.chars
@@ -100,7 +109,7 @@ def create_ofig_dict(ofigs: list[OFig]) -> dict[str, OFig]:
 
 olan_figs = create_ofig_dict(
     [
-        OFig("45 Degree Line", "45line", "d", [lo(1 / 8), li(), lo(-1 / 8)], True, -1),
+        OFig("45 Degree Line", "dline", "d", [lo(1 / 8), li(), lo(-1 / 8)], True, -1),
         OFig("Vertical Line", "vline", "v", [lo(1 / 4), li(), lo(-1 / 4)], True, -1),
         OFig("Figure Z", "Z", "z", [lo(3 / 8), li(), lo(-3 / 8)], True, -1),
         OFig(

@@ -344,7 +344,7 @@ def test_a_figure_openaero_does_not_have_is_refused(mb: ManBuilder):
 def test_three_figures_with_the_same_short_name_get_unique_names(mb: ManBuilder):
     figs = parse_olan("j j j", mb)
 
-    assert [f.short_name for f in figs] == ["90turn", "90turn2", "90turn3"]
+    assert [f.short_name for f in figs] == ["turn", "turn2", "turn3"]
 
 
 # Element names must stay stable: stored segmentation in the database is keyed

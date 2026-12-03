@@ -119,7 +119,14 @@ def turn_names(turn: float, rolled: bool) -> dict[str, str]:
     }.get(degrees, f"{degrees}° Turn")
     if rolled:
         name = name.replace("Turn", "Rolling Turn").replace("Circle", "Rolling Circle")
-    return {"name": name, "short_name": f"{degrees}{'r' if rolled else ''}turn"}
+    # Short names are used as attributes, so they start with a letter.
+    short = {
+        90: "turn",
+        180: "halfcircle",
+        270: "tqcircle",
+        360: "circle",
+    }.get(degrees, f"turn{degrees}deg")
+    return {"name": name, "short_name": f"{'r' if rolled else ''}{short}"}
 
 
 @dataclass

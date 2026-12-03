@@ -1,5 +1,6 @@
 """Figure names: descriptive long names of about three words, one-word short names."""
 import pytest
+from dataclasses import replace
 
 from pyolan.figure_parser import OlanFig, turn_names
 from pyolan.primitives import olan_figs
@@ -34,14 +35,14 @@ def test_each_name_has_one_short_name_and_the_reverse():
 @pytest.mark.parametrize(
     "turn, rolled, name, short",
     [
-        (0.25, False, "90° Turn", "90turn"),
-        (0.25, True, "90° Rolling Turn", "90rturn"),
-        (0.5, False, "Half Circle", "180turn"),
-        (0.5, True, "Half Rolling Circle", "180rturn"),
-        (0.75, False, "3/4 Circle", "270turn"),
-        (0.75, True, "3/4 Rolling Circle", "270rturn"),
-        (1, False, "Circle", "360turn"),
-        (1, True, "Rolling Circle", "360rturn"),
+        (0.25, False, "90° Turn", "turn"),
+        (0.25, True, "90° Rolling Turn", "rturn"),
+        (0.5, False, "Half Circle", "halfcircle"),
+        (0.5, True, "Half Rolling Circle", "rhalfcircle"),
+        (0.75, False, "3/4 Circle", "tqcircle"),
+        (0.75, True, "3/4 Rolling Circle", "rtqcircle"),
+        (1, False, "Circle", "circle"),
+        (1, True, "Rolling Circle", "rcircle"),
     ],
 )
 def test_turn_names(turn, rolled, name, short):
@@ -51,12 +52,12 @@ def test_turn_names(turn, rolled, name, short):
 @pytest.mark.parametrize(
     "code, name, short",
     [
-        ("j", "90° Turn", "90turn"),
-        ("2j", "Half Circle", "180turn"),
-        ("--1j1--", "90° Rolling Turn", "90rturn"),
-        ("--3j3-", "3/4 Rolling Circle", "270rturn"),
-        ("-4joi2-", "Rolling Circle", "360rturn"),
-        ("2jo1", "Half Rolling Circle", "180rturn"),
+        ("j", "90° Turn", "turn"),
+        ("2j", "Half Circle", "halfcircle"),
+        ("--1j1--", "90° Rolling Turn", "rturn"),
+        ("--3j3-", "3/4 Rolling Circle", "rtqcircle"),
+        ("-4joi2-", "Rolling Circle", "rcircle"),
+        ("2jo1", "Half Rolling Circle", "rhalfcircle"),
     ],
 )
 def test_turns_are_named_for_the_amount_and_rolls(code, name, short):
@@ -81,3 +82,21 @@ def test_turns_are_named_for_the_amount_and_rolls(code, name, short):
 def test_figure_names(code, name, short):
     fig = OlanFig.take([code])[0]
     assert (fig.fig.name, fig.fig.short_name) == (name, short)
+
+
+def test_short_names_are_attribute_names():
+    """Schedules use the short names as attributes."""
+    import keyword
+
+    shorts = {fig.short_name for fig in olan_figs.values()}
+    shorts |= {"spin", "rloop"}
+    for turn in (1 / 8, 0.25, 3 / 8, 0.5, 0.75, 1):
+        for rolled in (False, True):
+            shorts.add(turn_names(turn, rolled)["short_name"])
+    bad = [s for s in shorts if not s.isidentifier() or keyword.iskeyword(s)]
+    assert bad == []
+
+
+def test_a_short_name_that_is_not_an_attribute_is_refused():
+    with pytest.raises(ValueError, match="not a valid attribute name"):
+        replace(olan_figs["v"], short_name="45line")
