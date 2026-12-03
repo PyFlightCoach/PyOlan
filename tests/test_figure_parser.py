@@ -336,7 +336,7 @@ def test_half_cuban_from_the_top_after_an_entry_snap():
 def test_spin_with_no_figure_is_a_spin(code, turns, negative):
     """F7: OpenAero's iv downline with the spin; the turns are a spin roll on it."""
     fig = OlanFig.take([code])[0]
-    assert (fig.fig.name, fig.fig.short_name) == ("Spin", "sp")
+    assert (fig.fig.name, fig.fig.short_name) == ("Spin", "spin")
     roll = fig.element_rolls()[1].roll_arr
     assert [(r.kind, r.turns, r.negative) for r in roll] == [("spin", turns, negative)]
     assert fig.create_elements()[0].kind == "spin"

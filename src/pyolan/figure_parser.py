@@ -107,6 +107,21 @@ def horizontal_fractions(start: float, amount: float, tol: float = 1e-9) -> list
     return found
 
 
+def turn_names(turn: float, rolled: bool) -> dict[str, str]:
+    """Name and short name of a turn of `turn` of a circle (0.25 to 1), with or
+    without rolls on it: "90° Rolling Turn", "Half Rolling Circle", "Circle"."""
+    degrees = round(turn * 360)
+    name = {
+        90: "90° Turn",
+        180: "Half Circle",
+        270: "3/4 Circle",
+        360: "Circle",
+    }.get(degrees, f"{degrees}° Turn")
+    if rolled:
+        name = name.replace("Turn", "Rolling Turn").replace("Circle", "Rolling Circle")
+    return {"name": name, "short_name": f"{degrees}{'r' if rolled else ''}turn"}
+
+
 @dataclass
 class OlanFig:
     draw: list[str]
@@ -219,7 +234,7 @@ class OlanFig:
                 # figure keeps its name.
                 rawfig = re.sub(r"(\d*i?s)", r"iv\1", strip_comments(rawfig), count=1)
                 fig_chars = "iv"
-                ofig = replace(olan_figs["v"], name="Spin", short_name="sp")
+                ofig = replace(olan_figs["v"], name="Spin", short_name="spin")
 
         if fig_chars:
             # the rolls are read without comments; rawfig keeps them, as before
@@ -257,11 +272,12 @@ class OlanFig:
     def _build(d, draw, rawfig, fig_chars, ofig, _prefix, _suffix) -> OlanFig:
         # Special handling for rolling circles
         if fig_chars in ("j", "ji", "jo", "jio", "joi"):
+            turn = int(_prefix.strip("-") or 1) / 4
             ofig = OFig(
-                "turn",
+                "Turn",
                 "turn",
                 fig_chars,
-                [tu(fig_chars.split("j")[1] or "i", int(_prefix.strip("-") or 1) / 4)],
+                [tu(fig_chars.split("j")[1] or "i", turn)],
             )
             prefix = None
             suffix = []
@@ -291,6 +307,7 @@ class OlanFig:
                     if alternate:
                         sign = -sign
             final = OlanRoll(_suffix, suff_rolls) if suff_rolls else None
+            ofig = replace(ofig, **turn_names(turn, final is not None))
 
         else:
             prefix = OlanRoll.parse(_prefix.lstrip("-").split(")")[-1])
@@ -319,7 +336,20 @@ class OlanFig:
             entry_direction,
             d if d.startswith(("-", "+")) else "",
             d,
-        )._with_corrections()._drawn()
+        )._with_corrections()._drawn()._named()
+
+    def _named(self) -> OlanFig:
+        """Name the figure for what is flown where that depends on the rolls: a
+        vertical line with a spin is a spin, a loop with rolls on it a rolling loop.
+        Turns are named where they are built (turn_names)."""
+        if self.fig.chars not in ("v", "o"):
+            return self
+        rolls = [r for r in self.element_rolls() if r is not None and len(r.roll_arr)]
+        if self.fig.chars == "v" and any(r.kind == "spin" for roll in rolls for r in roll.roll_arr):
+            self.fig = replace(self.fig, name="Spin", short_name="spin")
+        elif self.fig.chars == "o" and rolls:
+            self.fig = replace(self.fig, name="Rolling Loop", short_name="rloop")
+        return self
 
     def _drawn(self) -> OlanFig:
         """Take the elements from the drawing string of the variant OpenAero
