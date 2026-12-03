@@ -164,6 +164,9 @@ def test_elements_rolling_turn_signs_are_relative_to_the_turn():
     outwards = [a.loop(-np.pi / 2, rolls=2 * np.pi, ke=np.pi / 2)]
     assert C.py_canonical(inwards) == [["turn", 90, [["roll", 360, 1]]]]
     assert C.py_canonical(outwards) == [["turn", 90, [["roll", 360, -1]]]]
+    # entered inverted the same loop turns the other way in the world
+    assert C.py_canonical(inwards, inverted=True) == [["turn", 90, [["roll", 360, -1]]]]
+    assert C.py_canonical(outwards, inverted=True) == [["turn", 90, [["roll", 360, 1]]]]
 
 
 def test_elements_stallturn_and_tailslide():

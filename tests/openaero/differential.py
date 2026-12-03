@@ -133,7 +133,7 @@ def compare_figure(res: Result, corpus: str, f: dict, ofig: OlanFig, checks: set
     if "elements" in checks or "error" in checks or "negative" in checks:
         try:
             pes = ofig.create_elements()
-            py_c = C.py_canonical(pes)
+            py_c = C.py_canonical(pes, inverted=ofig.entry == p.Orientation.INVERTED)
         except Exception as e:  # noqa: BLE001
             if "elements" in checks or "error" in checks:
                 res.add(corpus, key, "error", f"{type(e).__name__}: {str(e)[:120]}")

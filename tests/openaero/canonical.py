@@ -276,8 +276,13 @@ def _is_bank(pe) -> bool:
     return pe.kind == "roll" and pe.kwargs.get("padded") is False and not pe.kwargs.get("rolltypes")
 
 
-def py_tokens(pes: list) -> list[list]:
-    """The elements from OlanFig.create_elements() -> raw tokens."""
+def py_tokens(pes: list, inverted: bool = False) -> list[list]:
+    """The elements from OlanFig.create_elements() -> raw tokens.
+
+    inverted: the figure is entered inverted. A turn is a loop about the body's ke
+    axis, so inverted it turns the other way in the world while a roll keeps its sign
+    about the nose: a roll goes inwards when its sign is opposite to the loop's.
+    """
     tokens: list[list] = []
     skip: set[int] = set()
     for i, pe in enumerate(pes):
@@ -290,8 +295,9 @@ def py_tokens(pes: list) -> list[list]:
             deg = math.degrees(pe.args[0])
             rolls = []
             if kw.get("rolls") is not None:
+                inward = (deg > 0) != inverted
                 rolls = turn_rolls(
-                    (k, v if deg > 0 else -v)
+                    (k, v if inward else -v)
                     for k, v in _pe_rolls(kw["rolls"], kw.get("rolltypes"))
                 )
             else:
@@ -333,8 +339,8 @@ def py_tokens(pes: list) -> list[list]:
     return [t for t in tokens if t[0] != "_bank"]
 
 
-def py_canonical(pes: list) -> list[list]:
-    return _segments(py_tokens(pes), flip_after_inverting_roll=False)
+def py_canonical(pes: list, inverted: bool = False) -> list[list]:
+    return _segments(py_tokens(pes, inverted), flip_after_inverting_roll=False)
 
 
 def py_snap_negatives(pes: list) -> list[bool]:

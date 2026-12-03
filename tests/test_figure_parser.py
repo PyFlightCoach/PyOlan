@@ -195,6 +195,13 @@ def test_olan_take_compound_rolling_turn_variants():
         ("3jio3", "io", 3 / 4, [ro(1), ro(-1), ro(1)]),
         ("4jio3", "io", 1, [ro(1), ro(-1), ro(1)]),
         ("4joi4", "oi", 1, [ro(-1), ro(1), ro(-1), ro(1)]),
+        # entered inverted the turn goes the other way about the nose, so inwards is
+        # the other roll sign (IMAC 2027 Intermediate #6, Advanced #3, Unlimited #6)
+        ("-1j1-", "i", 1 / 4, [ro(-1)]),
+        ("-3j3-", "i", 3 / 4, [ro(-3)]),
+        ("-1jo1-", "o", 1 / 4, [ro(1)]),
+        ("-4joi2-", "oi", 1, [ro(1), ro(-1)]),
+        ("-4jio2-", "io", 1, [ro(-1), ro(1)]),
     ]
 
     for code, rolltype, turnamount, expected_rolls in cases:
@@ -369,3 +376,35 @@ def test_a_bare_quarter_spin_exits_as_openaero_draws_it(olan, exit_heading):
 
     fig = parse_olan(olan, load_builder("IAC", category="unlimited"), Heading.RTOL)[-1]
     assert Heading.infer(fig.template.att.bearing()[-1]).name == exit_heading
+
+
+@pytest.mark.parametrize(
+    "olan, inside",
+    [
+        ("1j1", [True]),
+        ("-1j1-", [True]),
+        ("1jo1", [False]),
+        ("-1jo1-", [False]),
+        ("-3j3-", [True]),
+        ("4joi2", [False, True]),
+        ("-4joi2-", [False, True]),
+        ("-4jio2-", [True, False]),
+    ],
+)
+def test_rolling_turn_rolls_inside_or_outside_in_the_world(olan, inside):
+    """A roll to the inside of a turn rolls the way the turn goes, upright or inverted
+    (the F3A builder's rule): roll rate about the nose and turn rate about the
+    world vertical have opposite signs (z up)."""
+    from tuning.builders import load_builder
+    import schemas
+    from pyolan.parser import parse_olan
+
+    mb = load_builder("IMAC", category="unlimited")
+    tp = parse_olan(olan, mb, schemas.Heading.RTOL)[0].template
+    turn = np.cumsum(tp.wrvel.z * tp.dt)
+    roll = np.cumsum(tp.rvel.x * tp.dt)
+    n = len(inside)
+    ends = [np.argmin(np.abs(np.abs(turn) - abs(turn[-1]) * k / n)) for k in range(n + 1)]
+    for k, want in enumerate(inside):
+        rolled = roll[ends[k + 1]] - roll[ends[k]]
+        assert (rolled * turn[-1] < 0) == want, (olan, k, np.degrees(rolled))
