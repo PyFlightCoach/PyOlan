@@ -547,3 +547,23 @@ def test_a_template_that_leaves_the_other_way_is_logged(monkeypatch):
         logger.remove(sink)
 
     assert [m for m in messages if HEADING_OVERRIDE in m and m.startswith('Figure 1 "o":')]
+
+
+@pytest.mark.parametrize("olan,pitch_signs", [
+    ("iq'6f.", [1]),
+    ("iq'6if.", [-1]),
+    ("-if-", [-1]),  # a negative snap from inverted flight breaks toward the wheels too
+    ("3f,3if", [1, -1]),
+    ("-o5if;3-", [-1]),  # a snap in a loop
+])
+def test_negative_snaps_break_the_other_way(mb: ManBuilder, olan, pitch_signs):
+    """OLAN "if" is a negative snap: its pitch break and angle of attack are negative."""
+    from flightanalysis.elements import Snap
+
+    fig = parse_olan(olan, mb)[0]
+    snaps = [el for el in fig.manoeuvre.elements if isinstance(el, Snap)]
+    assert [np.sign(el.pitch) for el in snaps] == pitch_signs
+    for el, sign in zip(snaps, pitch_signs):
+        st = fig.template.element[el.uid]
+        alpha = np.arctan2(st.vel.z, st.vel.x)
+        assert np.sign(alpha[np.argmax(np.abs(alpha))]) == sign

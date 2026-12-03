@@ -21,7 +21,8 @@ roll equals the same amount rolled in one go.
 Entry and exit lines without rolls are dropped, and so are OpenAero's roll gap
 placeholders (lines shorter than 0.5). The form ignores line lengths, roll
 positions within a line, absolute roll direction, point-roll stops and the
-negative flag of snaps and spins (see ``oa_negatives``).
+negative flag of snaps and spins (see ``oa_negatives``, ``py_negatives`` and
+``py_snap_negatives``).
 
 OpenAero's side comes from the buildShape trace recorded by
 ``tools/openaero/oa-trace.js``. PyOlan's side comes from ``OlanFig.create_elements``,
@@ -35,7 +36,8 @@ import re
 from typing import Any, Iterable
 
 ROLL_KINDS = {"Roll": "roll", "Snap": "snap", "Spin": "spin"}
-PE_ROLL_TYPES = {"r": "roll", "s": "snap", "-": "spin"}
+PE_ROLL_TYPES = {"r": "roll", "s": "snap", "n": "snap", "-": "spin"}  # n: a negative snap
+PE_ROLL_LETTERS = {"roll": "r", "snap": "s", "spin": "-"}
 PE_ROLL_WORDS = {"roll": "roll", "snap": "snap", "spin": "spin"}
 GAP = 0.5  # OpenAero lines shorter than this are roll gap placeholders
 NON_ARESTI_SHAPES = {"ShoulderRoll", "Ruade", "Lomcevak", "PointTip"}
@@ -248,7 +250,7 @@ def _pe_rolls(value: Any, rolltypes: Any) -> list[tuple[str, float]]:
     """A roll argument as the builder receives it -> [(kind, signed degrees)].
 
     value is radians (a number or a list), or "NxM" for N points of 1/M.
-    rolltypes is "roll", "snap", "spin" or one character per point (r, s, -).
+    rolltypes is "roll", "snap", "spin" or one character per point (r, s, n, -).
     """
     if isinstance(value, str):
         m = re.fullmatch(r"(\d+)x(-?\d+)", value)
@@ -257,13 +259,17 @@ def _pe_rolls(value: Any, rolltypes: Any) -> list[tuple[str, float]]:
         values = [360 / int(m.group(2))] * int(m.group(1))
     else:
         values = [math.degrees(v) for v in (value if isinstance(value, (list, tuple)) else [value])]
+    letters = _pe_letters(len(values), rolltypes)
+    if len(letters) != len(values):
+        raise ValueError(f"rolltypes {rolltypes!r} do not match {value!r}")
+    return list(zip([PE_ROLL_TYPES[c] for c in letters], values))
+
+
+def _pe_letters(n: int, rolltypes: Any) -> list[str]:
+    """One rolltypes letter for each of n rolls."""
     if rolltypes in PE_ROLL_WORDS or rolltypes is None:
-        kinds = [PE_ROLL_WORDS.get(rolltypes, "roll")] * len(values)
-    else:
-        kinds = [PE_ROLL_TYPES[c] for c in rolltypes]
-        if len(kinds) != len(values):
-            raise ValueError(f"rolltypes {rolltypes!r} do not match {value!r}")
-    return list(zip(kinds, values))
+        return [PE_ROLL_LETTERS[PE_ROLL_WORDS.get(rolltypes, "roll")]] * n
+    return list(rolltypes)
 
 
 def _is_bank(pe) -> bool:
@@ -329,6 +335,21 @@ def py_tokens(pes: list) -> list[list]:
 
 def py_canonical(pes: list) -> list[list]:
     return _segments(py_tokens(pes), flip_after_inverting_roll=False)
+
+
+def py_snap_negatives(pes: list) -> list[bool]:
+    """The negative flag of every snap the builder receives, in order: rolltypes "n"."""
+    out = []
+    for pe in pes:
+        if pe.kind == "snap":
+            out.append(False)
+            continue
+        value = pe.args[0] if pe.kind == "roll" else pe.kwargs.get("rolls") if pe.kind == "loop" else None
+        if value is None:
+            continue
+        n = len(_pe_rolls(value, pe.kwargs.get("rolltypes")))
+        out.extend(c == "n" for c in _pe_letters(n, pe.kwargs.get("rolltypes")) if PE_ROLL_TYPES[c] == "snap")
+    return out
 
 
 def py_negatives(olanfig) -> list[list]:

@@ -116,9 +116,11 @@ def _as_roll(pe: a.PE) -> a.PE:
     side of the axis. A judge expects it to close, so the marks are chosen as for a roll.
     """
     types = pe.kwargs.get("rolltypes")
-    if not isinstance(types, str) or "s" not in types:
+    # "roll" and "spin" are words, not letters; "s" and "n" are the snap letters
+    if not isinstance(types, str) or types in ("roll", "spin") or not ({"s", "n"} & set(types)):
         return pe
-    return pe.model_copy(update=dict(kwargs=pe.kwargs | {"rolltypes": "roll" if types == "snap" else types.replace("s", "r")}))
+    as_rolls = "roll" if types == "snap" else types.replace("s", "r").replace("n", "r")
+    return pe.model_copy(update=dict(kwargs=pe.kwargs | {"rolltypes": as_rolls}))
 
 
 def _geometry(fig: a.Figure, scale: dict[str, float]) -> Geometry:

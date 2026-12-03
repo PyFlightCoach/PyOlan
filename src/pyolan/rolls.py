@@ -77,6 +77,9 @@ class ORoll:
 
     @property
     def pfc_char(self):
+        """The builder's rolltypes letter: r roll, s snap, n negative snap, - spin."""
+        if self.kind == "snap" and self.negative:
+            return "n"
         return dict(roll="r", snap="s", spin="-")[self.kind]
 
 

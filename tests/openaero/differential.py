@@ -129,18 +129,26 @@ def _k(ofig: OlanFig, glider: bool) -> int | str:
 
 def compare_figure(res: Result, corpus: str, f: dict, ofig: OlanFig, checks: set[str]) -> None:
     key = f["s"]
-    if "elements" in checks or "error" in checks:
+    pes = None
+    if "elements" in checks or "error" in checks or "negative" in checks:
         try:
-            py_c = C.py_canonical(ofig.create_elements())
+            pes = ofig.create_elements()
+            py_c = C.py_canonical(pes)
         except Exception as e:  # noqa: BLE001
-            res.add(corpus, key, "error", f"{type(e).__name__}: {str(e)[:120]}")
+            if "elements" in checks or "error" in checks:
+                res.add(corpus, key, "error", f"{type(e).__name__}: {str(e)[:120]}")
             py_c = None
-        if py_c is not None and not C.segments_equal(f["c"], py_c):
+        if ("elements" in checks or "error" in checks) and py_c is not None and not C.segments_equal(f["c"], py_c):
             res.add(corpus, key, "elements", f"oa {json.dumps(f['c'])} py {json.dumps(py_c)}")
     if "negative" in checks:
         py_n = C.py_negatives(ofig)
         if py_n != f["neg"]:
             res.add(corpus, key, "negative", f"oa {f['neg']} py {py_n}")
+        # and the builder must receive the same snaps as negative (rolltypes "n")
+        oa_snaps = [negative for kind, negative in f["neg"] if kind == "snap"]
+        pe_snaps = C.py_snap_negatives(pes) if pes is not None else None
+        if pes is not None and pe_snaps != oa_snaps:
+            res.add(corpus, key, "negative", f"builder snaps: oa {oa_snaps} py {pe_snaps}")
     if "attitude" in checks:
         issues = []
         for name, oa_att, py_att in (("entry", f["entry"][1], ofig.entry), ("exit", f["exit"][1], ofig.exit)):

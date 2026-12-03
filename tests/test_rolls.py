@@ -41,6 +41,11 @@ def test_olanroll():
     check_olanroll("22", pos.r([0.5, 0.5]), "roll")
     check_olanroll("22,1f", pos.r([0.5, 0.5, -1]), "rrs")
     check_olanroll("1s,1f", pos.r([1, -1]), "-s")
+    # a negative snap ("if") is the builder's "n": it breaks the other way in pitch
+    check_olanroll("1if", pos.r(1), "n")
+    check_olanroll("3if,3if", pos.r([0.75, -0.75]), "nn")
+    check_olanroll("3f,3if", pos.r([0.75, -0.75]), "sn")
+    check_olanroll("22,1if", pos.r([0.5, 0.5, -1]), "rrn")
 
 
 def test_olanroll_single():

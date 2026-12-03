@@ -365,12 +365,12 @@ def test_two_loops_put_the_rolls_at_the_far_point_of_each_loop():
         parse_f3a_description("Two loops with half rolls at bottom (K3)")
 
 
-def test_snap_sign_is_parsed_but_the_builder_cannot_carry_it():
-    # an unstated sign is either; a stated one is checked for spelling only,
-    # because the builder's snap has no positive or negative flavour
-    for text in ("1 negative snap", "1 positive snap", "snap"):
+def test_a_stated_negative_snap_reaches_the_builder():
+    # a negative snap is the builder's rolltypes "n", which breaks the other way in pitch;
+    # a positive or unstated sign builds the positive snap
+    for text, rolltypes in (("1 negative snap", "n"), ("1 positive snap", "snap"), ("snap", "snap")):
         loop = parse_f3a_description(f"Avalanche with {text} (from top)").elements[0]
-        assert loop.kwargs["rolltypes"] == "snap"
+        assert loop.kwargs["rolltypes"] == rolltypes
 
 
 def test_triangular_loop_roll_placement():

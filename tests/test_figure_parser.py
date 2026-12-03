@@ -237,12 +237,12 @@ def test_bare_inverted_spin_is_one_turn(code):
     ]
 
 
-@pytest.mark.parametrize("code", ["df", "dif", "ivf", "ivif"])
-def test_bare_snap_on_line_is_kept(code):
+@pytest.mark.parametrize("code,rolltypes", [("df", "snap"), ("dif", "n"), ("ivf", "snap"), ("ivif", "n")])
+def test_bare_snap_on_line_is_kept(code, rolltypes):
     elements = OlanFig.take([code])[0].create_elements()
     assert [element.kind for element in elements] == ["loop", "roll", "loop"]
     assert elements[1].args == [pytest.approx(2 * np.pi)]
-    assert elements[1].kwargs["rolltypes"] == "snap"
+    assert elements[1].kwargs["rolltypes"] == rolltypes  # "n": a negative snap
 
 
 def test_create_stallturn_and_tailslide_directions():
