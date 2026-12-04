@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import itertools
 from dataclasses import dataclass, field, replace
 
 import geometry as g
@@ -77,10 +76,12 @@ def _linked_figure(
     Each direction-changing line takes one sign for all of its rolls. The sign
     combinations are pruned using the templates built from the entry transform:
     along the box, only the combinations that exit as required (OpenAero's exit
-    direction, see direction.py) are kept; for a cross box entry both are kept so
-    the analysis can choose, with the one that exits as required first. A cross
-    box exit only emits roll_option when it links more than one element. sizes
-    links the loops and lines the rules compare (sizing.py).
+    direction, see direction.py) are kept; for a cross box entry or exit every
+    combination is kept, the one that exits as OpenAero draws it first. A cross box
+    exit may go toward or away from the pilot, so the layout chooses between them
+    (it keeps the sequence near the front); the analysis already accepted either,
+    as an unlinked roll is reversible. sizes links the loops and lines the rules
+    compare (sizing.py).
     """
     sizes = sizes or SizeGroups()
     size_ndmps = _size_ndmps(sizes, mb)
@@ -133,26 +134,6 @@ def _linked_figure(
         else:
             # the option that exits as required for the assumed entry comes first
             keep = matching + [i for i in keep if i not in matching]
-
-    # a spin plus a roll on the same line become two elements that must stay linked
-    rolls = olanfig.element_rolls()
-    spans_elements = any(
-        rolls[i].roll_arr[0].kind == "spin" and len(rolls[i].roll_arr) > 1
-        for i in lines
-    )
-    if not (exit_along or spans_elements):
-        # unlinked: the rolls are reversed as a whole if that is what OpenAero exits
-        signs = list(itertools.product([1, -1], repeat=len(lines)))[keep[0]]
-        flip = frozenset(i for i, sign in zip(lines, signs) if sign < 0)
-        figure = figure.model_copy(
-            update=dict(
-                elements=olanfig.create_elements(
-                    use_roll_options=True, link_lines=False, flip_lines=flip, sizes=sizes
-                ),
-                ndmps=size_ndmps,
-            )
-        )
-        return figure, mb.create_mdef(figure)
 
     if keep != list(range(len(vectors))):
         figure = figure.model_copy(

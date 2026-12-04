@@ -766,16 +766,12 @@ class OlanFig:
     def create_elements(
         self,
         use_roll_options: bool = False,
-        link_lines: bool = True,
-        flip_lines: frozenset[int] = frozenset(),
         sizes: SizeGroups | None = None,
     ) -> list[a.PE]:
         """Create the elements.
 
-        With use_roll_options the turn rolls refer to roll_option, and, if link_lines
-        is set, so do the direction-changing lines (spin and roll points). The rolls
-        of the lines in flip_lines are reversed when they are not linked. sizes
-        (size_groups) names the comparison parameter of each matched loop and line.
+        With use_roll_options the turn rolls refer to roll_option, and so do the
+        direction-changing lines (spin and roll points). sizes (size_groups) names the comparison parameter of each matched loop and line.
         """
         pes: list[a.PE] = []
         sizes = sizes or SizeGroups()
@@ -783,7 +779,7 @@ class OlanFig:
         rolls = self.element_rolls()
         loops = self.loop_amounts(rolls)
         angles, canopies = self.path_angles(loops, rolls)
-        refs = self._linked_roll_refs()[0] if use_roll_options and link_lines else {}
+        refs = self._linked_roll_refs()[0] if use_roll_options else {}
 
         for i, el in enumerate(self.fig.oels):
             match el.kind:
@@ -804,7 +800,6 @@ class OlanFig:
                 case "Line":
                     if rolls[i] and len(rolls[i].roll_arr):
                         ref = [f"roll_option[{k}]" for k in refs.get(i, [])]
-                        flip = -1 if i in flip_lines and not ref else 1
                         if rolls[i].roll_arr[0].kind == "spin":
                             # If there is a spin on the line we need to delete the previous radius and make two elements.
                             assert pes[-1].kind == "loop"
@@ -813,7 +808,7 @@ class OlanFig:
                                 a.spin(
                                     ref[0]
                                     if ref
-                                    else flip * rolls[i].roll_arr[0].turns * 2 * np.pi
+                                    else rolls[i].roll_arr[0].turns * 2 * np.pi
                                 )
                             )
 
@@ -823,9 +818,7 @@ class OlanFig:
                                     a.roll(
                                         ref[1:]
                                         if ref
-                                        else (
-                                            flip * np.atleast_1d(rolls[i].angles())[1:]
-                                        ).tolist(),
+                                        else np.atleast_1d(rolls[i].angles())[1:].tolist(),
                                         rolltypes=rolls[i].rolltypes()[1:],
                                         padded=True,
                                     )
@@ -836,14 +829,7 @@ class OlanFig:
                         else:
                             pes.append(
                                 a.roll(
-                                    ref
-                                    or (
-                                        rolls[i].pfc_roll()
-                                        if flip == 1
-                                        else (
-                                            -np.atleast_1d(rolls[i].angles())
-                                        ).tolist()
-                                    ),
+                                    ref or rolls[i].pfc_roll(),
                                     rolltypes=rolls[i].rolltypes(),
                                     padded=i > 0 and i < len(self.fig.oels) - 1,
                                     **(
