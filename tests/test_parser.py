@@ -446,12 +446,19 @@ def test_spin_and_quarter_rolls_every_option_exits_reversed(mb: ManBuilder):
     )
 
 
-def test_cross_box_exit_with_single_roll_emits_no_roll_option(mb: ManBuilder):
+def test_cross_box_exit_offers_both_directions_as_drawn_first(mb: ManBuilder):
+    """A cross-box exit may go toward or away from the pilot, so the layout can choose
+    (IMAC Unlimited 2027 figure P). Option 0 exits as OpenAero draws it; the option is
+    a definition parameter even when it links a single line."""
     fig = parse_olan(CASE_2, mb)[0]
 
     assert fig.aresti.info.end.direction == Direction.CROSS
-    assert fig.aresti.ndmps == {}
-    assert "roll_option" not in fig.definition.mps.data
+    assert len(fig.aresti.ndmps["roll_option"]) == 2
+    assert "roll_option" in fig.definition.mps.data
+    itrans = g.Transformation(fig.template.pos[0], fig.template.att[0])  # where the parser built it
+    exits = np.array([_exit_bearing(fig, i, itrans) for i in range(2)])
+    assert abs(np.cos(exits[0] - exits[1]) + 1) < 1e-9  # toward and away from the pilot
+    assert np.cos(exits[0] - fig.template.att.bearing()[-1]) == approx(1)  # the parsed template flies option 0
 
 
 def test_cross_box_entry_links_spin_and_roll(mb: ManBuilder):
