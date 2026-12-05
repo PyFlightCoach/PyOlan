@@ -146,3 +146,22 @@ are Roland Poidevin's, so they are downloaded to the untracked `.test-artifacts/
 ```
 
 Each sheet shows the drawing of every entry beside the f3a builder's template of the parsed figure.
+
+### F3A unknown generator (`pyolan.f3a.unknown`)
+
+Composes an Annex 5G.2 unknown from a seed, with settings for easier unknowns (count, total K
+range, K6 and K5 counts, group limits, required families, exclusions). `Settings()` is the FAI
+preset (17 figures, K 70-74, three K6, four K5, centre groups once except 23, spins into the wind).
+
+```python
+from pyolan.f3a.unknown import Settings, generate_unknown, scaled
+
+generate_unknown(Settings(), seed=7).numbers          # catalogue numbers, in flying order
+generate_unknown(scaled(9, 36, 40), seed=7)           # nine figures, K 36-40, K6 and K5 capped
+```
+
+It runs on the packaged index `src/pyolan/data/f3a_unknown_index.json`: K, group, centre or
+turnaround, attitudes, the (entry, exit) height pairs our layout derived, template duration.
+Rebuild it with `scripts/build_unknown_index.py --heights <figure-heights run>` (the run is
+FlightAnalysis `scripts/figure_heights_catalogue.py`); the heights are ours, not the rulebook's.
+Plan: `docs/plans/f3a-unknown-generator.md` in FCScoreFuture.

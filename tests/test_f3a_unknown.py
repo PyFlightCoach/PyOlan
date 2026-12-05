@@ -1,0 +1,465 @@
+"""The F3A unknown generator: rules, chaining, settings, determinism and the packaged index.
+
+Search tests use small synthetic indexes (no catalogue, no layout); the FAI-preset and index
+tests use the packaged index, whose table builds in a few hundredths of a second.
+"""
+
+import json
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from pyolan.f3a.unknown import (
+    FAMILIES,
+    FigureIndex,
+    InfeasibleError,
+    Settings,
+    UnknownGenerator,
+    explain,
+    fai_2026,
+    generate_unknown,
+    load_index,
+    reachable_k,
+    scaled,
+    target_k,
+)
+
+DATA = Path(__file__).parent / "data" / "f3a"
+
+
+def fig(number, kind="centre", k=3, pairs=("BB",), entry="U", exit="U", tags=(), duration=10.0, group=None, extent=100):
+    """One synthetic index row; ``pairs`` are height codes such as "BB" or "BM!" (awkward)."""
+    return dict(
+        number=number, group=group or number.split(".")[0], kind=kind, k=k, tags=list(tags),
+        variants=[dict(entry=entry, exit=exit, pairs=[p for p in pairs], duration=duration, extent=extent)],
+    )
+
+
+def index(*rows) -> FigureIndex:
+    return FigureIndex.from_dict(dict(version=1, edition="test", heights_source="synthetic", figures=list(rows)))
+
+
+def small(count, **changes) -> Settings:
+    """Settings for a synthetic index: no K6/K5 counts, no group limit, any total K."""
+    base = dict(count=count, k_min=0, k_max=6 * count, k6=(0, count), k5=(0, count),
+                max_per_group_centre=None, max_per_group_turnaround=None)
+    return Settings(**(base | changes))
+
+
+# ------------------------------------------------------------------ the FAI preset
+
+
+def test_preset_values():
+    s = fai_2026()
+    assert (s.count, s.k_min, s.k_max, s.k6, s.k5) == (17, 70, 74, (3, 3), (4, 4))
+    assert s.require == frozenset() and s.max_per_group_centre == 1 and s.group_limit_exempt == {"23"}
+    assert (s.centre_count, s.turnaround_count) == (9, 8)
+    assert target_k(72) == (70, 74)
+
+
+@pytest.fixture(scope="module")
+def fai_unknowns():
+    generator = UnknownGenerator(fai_2026())
+    return generator.index, [generator.generate(seed) for seed in range(40)]
+
+
+def test_preset_follows_annex_5g2(fai_unknowns):
+    idx, unknowns = fai_unknowns
+    by_number = idx.by_number()
+    for unknown in unknowns:
+        figures = unknown.figures
+        assert len(figures) == 17                                          # 7
+        assert [f.kind for f in figures] == ["centre", "turnaround"] * 8 + ["centre"]
+        assert (unknown.centre_count, unknown.turnaround_count) == (9, 8)  # 7a, 7b
+        assert sum(f.kind == "centre" and f.heading == "upwind" for f in figures) == 5
+        assert sum(f.kind == "centre" and f.heading == "downwind" for f in figures) == 4
+        assert (unknown.k6, unknown.k5) == (3, 4)                          # 5, 6
+        assert 70 <= unknown.total_k <= 74                                 # 8
+        assert len(set(unknown.numbers)) == 17                             # 2
+        centre_groups = Counter(f.group for f in figures if f.kind == "centre" and f.group != "23")
+        assert max(centre_groups.values()) == 1                            # 3
+        for f in figures:                                                  # 4
+            if "spin" in f.tags:
+                assert f.heading == "upwind", f.number
+        for f, nxt in zip(figures, figures[1:]):                           # 1
+            assert (f.exit_attitude, f.exit_height) == (nxt.entry_attitude, nxt.entry_height)
+            assert (f.size + nxt.size) / 2 <= unknown.settings.join_space   # 1, size (D11)
+        for f in figures:                                                  # each step is a pair of the index
+            variants = by_number[f.number].variants
+            assert any(
+                v.entry == f.entry_attitude and v.exit == f.exit_attitude
+                and any(p.entry == f.entry_height and p.exit == f.exit_height for p in v.pairs)
+                for v in variants
+            ), f.number
+            assert not f.awkward and f.k == by_number[f.number].k
+
+
+def test_preset_needs_no_family(fai_unknowns):
+    """The annex requires no spin, stall turn, rolling circle or roll: not every unknown has one."""
+    _, unknowns = fai_unknowns
+    groups = [{f.group for f in u.figures} for u in unknowns]
+    for family in FAMILIES.values():
+        assert any(not (g & family) for g in groups)
+
+
+def test_group_23_may_repeat_in_centre():
+    centre = [fig(f"23.{i}", k=6, group="23", pairs=("BB",)) for i in range(1, 4)]
+    idx = index(*centre, fig("A.1", "turnaround", pairs=("BB",)), fig("A.2", "turnaround", pairs=("BB",)))
+    s = Settings(count=5, k_min=18, k_max=30, k6=(0, 5), k5=(0, 5))
+    assert Counter(generate_unknown(s, 1, idx).numbers[0::2]).total() == 3
+    restricted = s.replace(group_limit_exempt=frozenset())
+    with pytest.raises(InfeasibleError):
+        generate_unknown(restricted, 1, idx)
+
+
+def test_deterministic_and_seed_returned():
+    a, b = generate_unknown(Settings(), 11), generate_unknown(Settings(), 11)
+    assert a == b and a.seed == 11
+    assert len({generate_unknown(Settings(), seed).numbers for seed in range(8)}) == 8
+    assert generate_unknown(Settings()).seed >= 0
+
+
+def test_result_records_provenance():
+    unknown = generate_unknown(Settings(), 3)
+    assert (unknown.catalogue_edition, unknown.index_version, unknown.generator_version) == ("2026", 1, 1)
+    assert unknown.settings == Settings()
+    assert unknown.duration == pytest.approx(sum(f.duration for f in unknown.figures), abs=0.15)
+
+
+# ------------------------------------------------------------------ settings
+
+
+def test_scaled_caps_hard_figures_in_proportion():
+    s = scaled(9, 30, 36)
+    assert (s.k6, s.k5) == ((0, 2), (0, 3))
+    for seed in range(15):
+        u = generate_unknown(s, seed)
+        assert len(u.figures) == 9 and 30 <= u.total_k <= 36 and u.k6 <= 2 and u.k5 <= 3
+        assert [f.kind for f in u.figures] == ["centre", "turnaround"] * 4 + ["centre"]
+
+
+def test_even_count_ends_on_a_turnaround():
+    u = generate_unknown(scaled(6, 14, 22), 2)
+    assert [f.kind for f in u.figures] == ["centre", "turnaround"] * 3
+
+
+def test_max_figure_k_and_exclusions():
+    s = scaled(9, 28, 32, max_figure_k=4, exclude_groups=frozenset({"04", "E"}),
+               exclude_tags=frozenset({"knife_edge", "snap"}), exclude_numbers=frozenset({"01.1"}))
+    for seed in range(15):
+        for f in generate_unknown(s, seed).figures:
+            assert f.k <= 4 and f.group not in ("04", "E") and not {"knife_edge", "snap"} & set(f.tags)
+
+
+def test_required_families_are_present():
+    s = scaled(9, 30, 40, require=frozenset({"spin", "stall_turn", "rolling_circle", "roll"}))
+    for seed in range(10):
+        groups = {f.group for f in generate_unknown(s, seed).figures}
+        assert all(groups & family for family in FAMILIES.values())
+
+
+def test_spins_are_entered_into_the_wind():
+    s = scaled(17, 50, 70, require=frozenset({"spin"}), spins_upwind=True)
+    for seed in range(15):
+        for f in generate_unknown(s, seed).figures:
+            assert "spin" not in f.tags or f.heading == "upwind"
+    # the rule follows the heading, not the slot: with the first heading downwind the slots swap
+    d = s.replace(first_direction="downwind")
+    for seed in range(5):
+        u = generate_unknown(d, seed)
+        assert u.figures[0].heading == "downwind"
+        assert all("spin" not in f.tags or f.heading == "upwind" for f in u.figures)
+    assert any("spin" in f.tags for seed in range(10) for f in generate_unknown(s, seed).figures)
+
+
+def test_slot_headings():
+    s = Settings()
+    assert [s.slot_upwind(i) for i in range(6)] == [True, True, False, False, True, True]
+    assert [Settings(first_direction="downwind").slot_upwind(i) for i in range(4)] == [False, False, True, True]
+
+
+def test_max_duration_and_figure_duration():
+    s = scaled(9, 28, 36, max_duration=210.0)
+    for seed in range(8):
+        assert generate_unknown(s, seed).duration <= 210.0
+    s = scaled(9, 28, 36, max_figure_duration=20.0)
+    assert all(f.duration <= 20.0 for f in generate_unknown(s, 4).figures)
+
+
+@pytest.mark.parametrize("bad", [dict(count=0), dict(count=26), dict(k_min=80), dict(k6=(2, 1)),
+                                 dict(require=frozenset({"loop"})), dict(weighting="size"),
+                                 dict(first_direction="left"), dict(max_per_group_centre=0)])
+def test_settings_validate(bad):
+    with pytest.raises(ValueError):
+        Settings(**bad)
+
+
+# ------------------------------------------------------------------ infeasible requests
+
+
+def test_impossible_k_is_reported_with_the_reachable_range():
+    s = Settings(count=5, k6=(0, 5), k5=(0, 5))  # five figures hold at most 30 K
+    ks = reachable_k(load_index(), s)
+    assert ks.nonzero()[0].max() <= 30
+    with pytest.raises(InfeasibleError, match=r"K 70-74 is out of reach.*reach K 13 to 28"):
+        UnknownGenerator(s)
+
+
+def test_names_the_constraint_that_fails():
+    idx = index(fig("01.1", k=4), fig("A.1", "turnaround", k=3), fig("01.2", k=4))
+    s = small(3, require=frozenset({"spin"}))
+    assert "required families" in explain(idx, s)
+    with pytest.raises(InfeasibleError, match="required families"):
+        UnknownGenerator(s, idx)
+
+
+def test_k6_count_needs_enough_figures():
+    idx = index(fig("01.1", k=5), fig("A.1", "turnaround", k=3), fig("01.2", k=4), fig("A.2", "turnaround", k=2))
+    with pytest.raises(InfeasibleError, match="K6 and K5"):
+        UnknownGenerator(small(3, k6=(1, 3)), idx)
+
+
+# ------------------------------------------------------------------ chaining
+
+
+def test_chain_follows_attitude_and_height():
+    # centre figures: x1 upright BB, x2 BB inverted, y1 upright MM; turnarounds: t1 B->B inverted exit
+    idx = index(
+        fig("01.1", "centre", pairs=("BB",), entry="U", exit="U"),
+        fig("01.2", "centre", pairs=("BB",), entry="I", exit="I"),
+        fig("02.1", "centre", pairs=("MM",), entry="U", exit="U"),
+        fig("A.1", "turnaround", pairs=("BB",), entry="U", exit="I"),
+        fig("A.2", "turnaround", pairs=("BB",), entry="I", exit="U"),
+        fig("01.3", "centre", pairs=("BB",), entry="U", exit="U"),
+    )
+    s = small(5)
+    for seed in range(30):
+        u = generate_unknown(s, seed, idx)
+        for f, nxt in zip(u.figures, u.figures[1:]):
+            assert (f.exit_attitude, f.exit_height) == (nxt.entry_attitude, nxt.entry_height)
+        assert "02.1" not in u.numbers  # MM cannot be entered from, or left to, a BB figure
+
+
+# ------------------------------------------------------------------ size (D11)
+
+
+def test_size_class_rounds_up_and_joins_need_room():
+    from pyolan.f3a.unknown.index import size_class, sizes_fit
+
+    assert [size_class(e, 50) for e in (1, 50, 51, 81, 100, 452)] == [1, 1, 2, 2, 2, 10]
+    assert sizes_fit(10, 2, 50, 300)        # 500 m and 100 m: (500 + 100) / 2 = 300, just fits
+    assert not sizes_fit(10, 7, 50, 300)    # 500 m and 350 m: 425
+    assert sizes_fit(3, 7, 50, 300)         # 150 m and 350 m: 250
+
+
+def test_two_wide_figures_are_not_joined():
+    idx = index(
+        fig("01.1", "centre", extent=450), fig("01.2", "centre", extent=100),
+        fig("A.1", "turnaround", extent=300), fig("A.2", "turnaround", extent=100),
+    )
+    for seed in range(40):
+        u = generate_unknown(small(3, size_match=True), seed, idx)
+        for f, nxt in zip(u.figures, u.figures[1:]):
+            assert (f.size + nxt.size) / 2 <= 300
+        assert u.numbers[:2] != ("01.1", "A.1")
+    # off: the same index offers the wide pair
+    pairs = {generate_unknown(small(2, size_match=False), seed, idx).numbers for seed in range(60)}
+    assert ("01.1", "A.1") in pairs
+
+
+def test_size_match_can_make_a_request_infeasible_and_is_explained_by_turning_it_off():
+    idx = index(fig("01.1", "centre", extent=450), fig("A.1", "turnaround", extent=450))
+    with pytest.raises(InfeasibleError):
+        UnknownGenerator(small(2), idx)
+    assert "without size matching" in explain(idx, small(2))
+    assert generate_unknown(small(2, size_match=False), 1, idx).numbers == ("01.1", "A.1")
+
+
+def test_first_figure_has_no_size_constraint_and_size_is_reported():
+    idx = index(fig("01.1", "centre", extent=450), fig("A.1", "turnaround", extent=60))
+    u = generate_unknown(small(2), 3, idx)
+    assert (u.figures[0].size, u.figures[1].size) == (450, 100)
+    assert generate_unknown(small(2, size_match=False), 3, idx).figures[0].size is None
+
+
+def test_a_pair_is_chosen_by_its_heights():
+    # centre 01.1 flies BB or TT, the turnaround takes only T in and T out: so 01.1 must be TT
+    idx = index(fig("01.1", pairs=("BB", "TT")), fig("A.1", "turnaround", pairs=("TT",)),
+                fig("01.2", pairs=("TT",)))
+    for seed in range(10):
+        u = generate_unknown(small(3), seed, idx)
+        assert (u.figures[0].entry_height, u.figures[0].exit_height) == ("T", "T")
+
+
+def test_wrong_attitude_is_not_chained():
+    idx = index(fig("01.1", exit="I"), fig("A.1", "turnaround", entry="U"))
+    with pytest.raises(InfeasibleError):
+        UnknownGenerator(small(2), idx)
+
+
+def test_awkward_pairs_are_avoided_by_default():
+    idx = index(fig("01.1", pairs=("BB!",)), fig("01.2", pairs=("BB", "MM!")), fig("A.1", "turnaround", pairs=("BB", "MM")))
+    clean = [generate_unknown(small(1), seed, idx) for seed in range(12)]
+    assert all(u.numbers[0] == "01.2" and not any(f.awkward for f in u.figures) for u in clean)
+    free = [generate_unknown(small(1, avoid_awkward=False), seed, idx) for seed in range(40)]
+    assert {u.numbers[0] for u in free} == {"01.1", "01.2"}
+    assert any(f.awkward for u in free for f in u.figures)
+
+
+def test_figure_without_a_pair_is_never_used():
+    idx = index(fig("01.1", pairs=()), fig("01.2"), fig("A.1", "turnaround"))
+    assert generate_unknown(small(1), 1, idx).numbers == ("01.2",)
+
+
+def test_no_figure_twice():
+    idx = index(fig("01.1"), fig("02.1"), fig("A.1", "turnaround"), fig("A.2", "turnaround"), fig("03.1"))
+    for seed in range(20):
+        numbers = generate_unknown(small(5), seed, idx).numbers
+        assert len(set(numbers)) == 5
+
+
+def test_group_limit_for_turnarounds():
+    idx = index(*[fig(f"0{i}.1") for i in range(1, 6)], fig("A.1", "turnaround"), fig("A.2", "turnaround"),
+                fig("D.1", "turnaround"), fig("D.2", "turnaround"), fig("H.1", "turnaround"))
+    for seed in range(15):
+        u = generate_unknown(small(7, max_per_group_turnaround=1), seed, idx)
+        turns = [f.group for f in u.figures if f.kind == "turnaround"]
+        assert len(set(turns)) == len(turns) == 3
+    two_groups = index(*[fig(f"0{i}.1") for i in range(1, 6)], fig("A.1", "turnaround"), fig("A.2", "turnaround"),
+                       fig("D.1", "turnaround"))
+    with pytest.raises(InfeasibleError):
+        generate_unknown(small(7, max_per_group_turnaround=1), 0, two_groups)  # three turnarounds, two groups
+
+
+# ------------------------------------------------------------------ weighting
+
+
+def test_each_group_equally_likely_by_default():
+    idx = index(fig("01.1"), *[fig(f"02.{i}") for i in range(1, 10)])
+    firsts = Counter(generate_unknown(small(1), seed, idx).figures[0].group for seed in range(400))
+    assert 140 < firsts["01"] < 260
+    by_figure = Counter(
+        generate_unknown(small(1, weighting="figure"), seed, idx).figures[0].group for seed in range(400)
+    )
+    assert by_figure["01"] < 80
+
+
+def test_unknown_generator_reuses_its_table():
+    g = UnknownGenerator(small(1), index(fig("01.1"), fig("02.1")))
+    assert {g.generate(s).numbers for s in range(10)} == {("01.1",), ("02.1",)}
+
+
+# ------------------------------------------------------------------ the packaged index
+
+RULEBOOK = json.loads((DATA / "rulebook_2026.json").read_text())
+
+
+def test_index_covers_the_rulebook_fixture():
+    idx = load_index()
+    assert [f.number for f in idx.figures] == [e["number"] for e in RULEBOOK]
+    assert {f.number: f.k for f in idx.figures} == {e["number"]: e["k"] for e in RULEBOOK}
+    assert Counter(f.kind for f in idx.figures) == {"centre": 365, "turnaround": 316}
+    assert idx.edition == "2026"
+
+
+def test_index_groups_follow_the_numbering():
+    for f in load_index().figures:
+        assert f.group == f.number.split(".")[0]
+        assert (f.kind == "centre") == f.group.isdigit() or f.group in ("J", "D", "H") or f.kind == "turnaround"
+        if f.group.isdigit():
+            assert f.kind == "centre"
+        assert f.variants and all(v.entry in "UI" and v.exit in "UI" and v.duration > 0 for v in f.variants)
+
+
+def test_spin_tag_marks_the_spin_figures():
+    spins = {f.number for f in load_index().figures if "spin" in f.tags}
+    assert {n for n in spins if n.split(".")[0] in ("19", "G")} == {
+        e["number"] for e in RULEBOOK if e["number"].split(".")[0] in ("19", "G")}
+    assert spins - {e["number"] for e in RULEBOOK if e["number"].split(".")[0] in ("19", "G")} == {
+        f"J.{i}" for i in range(38, 46)}
+
+
+def test_every_figure_but_two_can_be_flown_at_some_height():
+    """L.7 and L.8 (humpty bumps across the box) have no feasible pair in the derived set."""
+    unusable = {f.number for f in load_index().figures if not any(v.pairs for v in f.variants)}
+    assert unusable == {"L.7", "L.8"}
+
+
+def test_generated_numbers_exist_and_avoid_unusable_figures():
+    idx = load_index().by_number()
+    for seed in range(20):
+        for number in generate_unknown(Settings(), seed).numbers:
+            assert number in idx and number not in ("L.7", "L.8")
+
+
+# ------------------------------------------------------------------ the index against the parser
+
+PINNED = ["01.1", "01.9", "10.23", "23.19", "19.1", "22.3", "H.14", "J.10", "F.5", "N.9"]
+
+
+@pytest.fixture(scope="module")
+def build_script():
+    import importlib.util
+
+    path = Path(__file__).parents[1] / "scripts" / "build_unknown_index.py"
+    spec = importlib.util.spec_from_file_location("build_unknown_index", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("number", PINNED)
+def test_index_matches_the_parser_and_template(number, build_script):
+    """Attitudes, kind, tags, duration and extent are what the parser and template give now.
+
+    The height pairs come from the layout derivation (a long run) and are not rebuilt here.
+    """
+    from schemas import aresti as a
+    from tuning.builders import load_builder
+
+    from pyolan.f3a import parse_f3a_description
+
+    row = next(e for e in RULEBOOK if e["number"] == number)
+    entry = load_index().by_number()[number]
+    parsed = parse_f3a_description(row["text"], number, row["k"])
+    figures = parsed.figures if isinstance(parsed, a.Option) else [parsed]
+    builder = load_builder("f3a")
+    assert len(figures) == len(entry.variants)
+    for figure, variant in zip(figures, entry.variants):
+        assert variant.entry == build_script.ATT[figure.info.start.orientation]
+        assert variant.exit == build_script.ATT[figure.info.end.orientation]
+        seconds, extent = build_script.measure(figure, builder)
+        assert variant.duration == pytest.approx(seconds, abs=0.06)
+        assert variant.extent == pytest.approx(extent, abs=1)
+    kind = "centre" if figures[0].info.position.name == "CENTRE" else "turnaround"
+    assert entry.kind == kind
+    assert entry.tags == frozenset(build_script.tags_of(number, row["text"], [dict(entry=v.entry) for v in entry.variants]))
+
+
+# ------------------------------------------------------------------ sequence_from_numbers
+
+
+def test_sequence_from_numbers_builds_a_positioned_sequence():
+    from schemas import aresti as a
+
+    from pyolan.f3a.unknown import load_catalogue, sequence_from_numbers
+
+    catalogue = load_catalogue(DATA / "rulebook_2026.json")
+    unknown = generate_unknown(Settings(), 5)
+    sequence = sequence_from_numbers(unknown.numbers, catalogue, name="seed 5")
+    assert (sequence.name, sequence.rules, len(sequence.figures)) == ("seed 5", "f3a", 17)
+    infos = [(f.figures[0] if isinstance(f, a.Option) else f).info for f in sequence.figures]
+    assert [i.short_name for i in infos] == [f"m{i}" for i in range(17)]
+    assert [i.sequence_position for i in infos][0] is not None and infos[8].sequence_position is None
+    assert [i.k for i in infos] == [f.k for f in unknown.figures]
+    for figure in sequence.figures:  # every member of an Option carries the same short name
+        members = figure.figures if isinstance(figure, a.Option) else [figure]
+        assert len({m.info.short_name for m in members}) == 1
+
+
+def test_sequence_from_numbers_names_a_missing_number():
+    from pyolan.f3a.unknown import load_catalogue, sequence_from_numbers
+
+    with pytest.raises(KeyError, match="99.99"):
+        sequence_from_numbers(["99.99"], load_catalogue(DATA / "rulebook_2026.json"))
