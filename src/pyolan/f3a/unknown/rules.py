@@ -1,0 +1,121 @@
+"""Settings of the F3A unknown generator and the FAI 2026 preset (Annex 5G.2).
+
+``Settings()`` is the FAI preset, so every default is a rule of the annex:
+
+1. entry matches the previous exit (attitude, height; direction by alternation): always on
+2. no figure twice: always on
+3. no centre figures twice from the same group, except group 23: ``max_per_group_centre``
+4. spins entered into the wind: ``spins_upwind``
+5. three K6 and 6. four K5: ``k6``, ``k5``
+7. 17 figures, 9 centre (5 upwind, 4 downwind) and 8 turnaround (4 left, 4 right): ``count``;
+   the figures alternate centre and turnaround starting on a centre figure, upwind first
+8. total K at least 70: ``k_min``, here 70 to 74 (decided 2026-12-05, D3)
+
+The annex requires no figure family (spin, stall turn, rolling circle, roll), so ``require`` is
+empty in the preset. Everything else is an option for easier or different unknowns.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, replace
+
+# Families a user may require, as sets of catalogue groups (dedicated groups only, plan D5).
+FAMILIES: dict[str, frozenset[str]] = {
+    "spin": frozenset({"19", "G"}),
+    "stall_turn": frozenset({"20", "H"}),
+    "rolling_circle": frozenset({"22"}),
+    "roll": frozenset({"23"}),
+}
+WEIGHTINGS = ("group", "figure")
+FAI_COUNT = 17
+FAI_K6 = 3
+FAI_K5 = 4
+
+
+@dataclass(frozen=True)
+class Settings:
+    count: int = FAI_COUNT
+    k_min: int = 70
+    k_max: int = 74
+    k6: tuple[int, int] = (FAI_K6, FAI_K6)  # (min, max) number of K6 figures
+    k5: tuple[int, int] = (FAI_K5, FAI_K5)
+    max_figure_k: int | None = None
+    max_per_group_centre: int | None = 1  # rule 3; None for no limit
+    max_per_group_turnaround: int | None = None
+    group_limit_exempt: frozenset[str] = frozenset({"23"})
+    require: frozenset[str] = frozenset()  # names from FAMILIES
+    exclude_groups: frozenset[str] = frozenset()
+    exclude_numbers: frozenset[str] = frozenset()
+    exclude_tags: frozenset[str] = frozenset()
+    spins_upwind: bool = True  # rule 4
+    first_direction: str = "upwind"  # heading of the first centre figure; the headings alternate
+    avoid_awkward: bool = True  # leave out height pairs the layout flags awkward
+    weighting: str = "group"  # "group": each group equally likely at each slot (D8); "figure": each figure
+    max_duration: float | None = None  # seconds, total of the template durations
+    max_figure_duration: float | None = None
+
+    def __post_init__(self):
+        if self.count < 1 or self.count > 25:
+            raise ValueError("count must be 1 to 25")
+        if self.k_min > self.k_max:
+            raise ValueError("k_min is above k_max")
+        for name in ("k6", "k5"):
+            low, high = getattr(self, name)
+            if not 0 <= low <= high:
+                raise ValueError(f"{name} must be (min, max) with 0 <= min <= max")
+        unknown = self.require - FAMILIES.keys()
+        if unknown:
+            raise ValueError(f"unknown families {sorted(unknown)}; known: {sorted(FAMILIES)}")
+        if self.weighting not in WEIGHTINGS:
+            raise ValueError(f"weighting must be one of {WEIGHTINGS}")
+        if self.first_direction not in ("upwind", "downwind"):
+            raise ValueError("first_direction must be 'upwind' or 'downwind'")
+        for name in ("max_per_group_centre", "max_per_group_turnaround"):
+            if getattr(self, name) is not None and getattr(self, name) < 1:
+                raise ValueError(f"{name} must be at least 1 or None")
+
+    @property
+    def centre_count(self) -> int:
+        return (self.count + 1) // 2
+
+    @property
+    def turnaround_count(self) -> int:
+        return self.count // 2
+
+    def slot_kind(self, slot: int) -> str:
+        """Centre figures and turnarounds alternate, starting on a centre figure."""
+        return "centre" if slot % 2 == 0 else "turnaround"
+
+    def slot_upwind(self, slot: int) -> bool:
+        """Whether the figure in this slot is entered flying into the wind.
+
+        A turnaround is entered flying the way the centre figure before it flew.
+        """
+        upwind = (slot // 2) % 2 == 0
+        return upwind if self.first_direction == "upwind" else not upwind
+
+    def replace(self, **changes) -> "Settings":
+        return replace(self, **changes)
+
+
+def fai_2026() -> Settings:
+    """Annex 5G.2 as written, with total K 70 to 74 (the annex asks for at least 70)."""
+    return Settings()
+
+
+def target_k(target: int, spread: int = 2) -> tuple[int, int]:
+    """The K range for a 'target K' shortcut: target minus and plus ``spread`` (D3)."""
+    return target - spread, target + spread
+
+
+def scaled(count: int, k_min: int, k_max: int, **changes) -> Settings:
+    """Settings for another count or K range, with K6 and K5 capped in proportion (D4).
+
+    The caps are the FAI counts scaled by ``count / 17``, rounded up, with a minimum of 0, and
+    the group rules of the preset. A simpler unknown thus never has more hard figures than the
+    rulebook one. Further changes override.
+    """
+    k6 = (0, math.ceil(FAI_K6 * count / FAI_COUNT))
+    k5 = (0, math.ceil(FAI_K5 * count / FAI_COUNT))
+    return Settings(count=count, k_min=k_min, k_max=k_max, k6=k6, k5=k5, **changes)
