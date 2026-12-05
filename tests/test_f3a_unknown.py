@@ -28,12 +28,19 @@ from pyolan.f3a.unknown import (
 DATA = Path(__file__).parent / "data" / "f3a"
 
 
-def fig(number, kind="centre", k=3, pairs=("BB",), entry="U", exit="U", tags=(), duration=10.0, group=None, extent=100):
-    """One synthetic index row; ``pairs`` are height codes such as "BB" or "BM!" (awkward)."""
-    return dict(
+def fig(number, kind="centre", k=3, pairs=("BB",), entry="U", exit="U", tags=(), duration=10.0, group=None, extent=100,
+        fit=None):
+    """One synthetic index row; ``pairs`` are height codes such as "BB" or "BM!" (awkward).
+
+    ``fit`` is a dict of height code to [approach, exit] metres (the layout's reach, plan D18); without it the
+    figure has no reach data and takes no part in size matching by fit."""
+    row = dict(
         number=number, group=group or number.split(".")[0], kind=kind, k=k, tags=list(tags),
         variants=[dict(entry=entry, exit=exit, pairs=[p for p in pairs], duration=duration, extent=extent)],
     )
+    if fit is not None:
+        row["fit"] = fit
+    return row
 
 
 def index(*rows) -> FigureIndex:
@@ -43,8 +50,18 @@ def index(*rows) -> FigureIndex:
 def small(count, **changes) -> Settings:
     """Settings for a synthetic index: no K6/K5 counts, no group limit, any total K."""
     base = dict(count=count, k_min=0, k_max=6 * count, k6=(0, count), k5=(0, count),
-                max_per_group_centre=None, max_per_group_turnaround=None)
+                max_per_group_centre=None, max_per_group_turnaround=None, size_margin=0.0)
     return Settings(**(base | changes))
+
+
+def joins_fit(by_number, a, b, margin=0.0) -> bool:
+    """Whether the layout's reach says generated figure ``a`` then ``b`` fit the box together with ``margin`` to spare (D18)."""
+    fa, fb = by_number[a.number], by_number[b.number]
+    ra = fa.fit[a.entry_height + a.exit_height]
+    rb = fb.fit[b.entry_height + b.exit_height]
+    if fa.kind == "centre":  # centre figure then the turnaround after it
+        return ra.exit <= rb.approach - margin + 1e-9
+    return -rb.approach + margin <= ra.exit + 1e-9  # turnaround then the centre figure after it
 
 
 # ------------------------------------------------------------------ the FAI preset
@@ -84,7 +101,7 @@ def test_preset_follows_annex_5g2(fai_unknowns):
                 assert f.heading == "upwind", f.number
         for f, nxt in zip(figures, figures[1:]):                           # 1
             assert (f.exit_attitude, f.exit_height) == (nxt.entry_attitude, nxt.entry_height)
-            assert (f.size + nxt.size) / 2 <= unknown.settings.join_space   # 1, size (D11)
+            assert joins_fit(by_number, f, nxt, unknown.settings.size_margin)  # 1, size (D18)
         for f in figures:                                                  # each step is a pair of the index
             variants = by_number[f.number].variants
             assert any(
@@ -122,7 +139,7 @@ def test_deterministic_and_seed_returned():
 
 def test_result_records_provenance():
     unknown = generate_unknown(Settings(), 3)
-    assert (unknown.catalogue_edition, unknown.index_version, unknown.generator_version) == ("2026", 1, 1)
+    assert (unknown.catalogue_edition, unknown.index_version, unknown.generator_version) == ("2026", 2, 2)
     assert unknown.settings == Settings()
     assert unknown.duration == pytest.approx(sum(f.duration for f in unknown.figures), abs=0.15)
 
@@ -241,10 +258,10 @@ def test_chain_follows_attitude_and_height():
         assert "02.1" not in u.numbers  # MM cannot be entered from, or left to, a BB figure
 
 
-# ------------------------------------------------------------------ size (D11)
+# ------------------------------------------------------------------ size (D11, first reading: "extent")
 
 
-def test_size_class_rounds_up_and_joins_need_room():
+def test_extent_rule_size_class_rounds_up_and_joins_need_room():
     from pyolan.f3a.unknown.index import size_class, sizes_fit
 
     assert [size_class(e, 50) for e in (1, 50, 51, 81, 100, 452)] == [1, 1, 2, 2, 2, 10]
@@ -253,13 +270,13 @@ def test_size_class_rounds_up_and_joins_need_room():
     assert sizes_fit(3, 7, 50, 300)         # 150 m and 350 m: 250
 
 
-def test_two_wide_figures_are_not_joined():
+def test_extent_rule_two_wide_figures_are_not_joined():
     idx = index(
         fig("01.1", "centre", extent=450), fig("01.2", "centre", extent=100),
         fig("A.1", "turnaround", extent=300), fig("A.2", "turnaround", extent=100),
     )
     for seed in range(40):
-        u = generate_unknown(small(3, size_match=True), seed, idx)
+        u = generate_unknown(small(3, size_rule="extent"), seed, idx)
         for f, nxt in zip(u.figures, u.figures[1:]):
             assert (f.size + nxt.size) / 2 <= 300
         assert u.numbers[:2] != ("01.1", "A.1")
@@ -268,19 +285,122 @@ def test_two_wide_figures_are_not_joined():
     assert ("01.1", "A.1") in pairs
 
 
-def test_size_match_can_make_a_request_infeasible_and_is_explained_by_turning_it_off():
+def test_extent_rule_can_make_a_request_infeasible_and_is_explained_by_turning_it_off():
     idx = index(fig("01.1", "centre", extent=450), fig("A.1", "turnaround", extent=450))
+    extent = small(2, size_rule="extent")
     with pytest.raises(InfeasibleError):
-        UnknownGenerator(small(2), idx)
-    assert "without size matching" in explain(idx, small(2))
+        UnknownGenerator(extent, idx)
+    assert "without size matching" in explain(idx, extent)
     assert generate_unknown(small(2, size_match=False), 1, idx).numbers == ("01.1", "A.1")
 
 
 def test_first_figure_has_no_size_constraint_and_size_is_reported():
     idx = index(fig("01.1", "centre", extent=450), fig("A.1", "turnaround", extent=60))
-    u = generate_unknown(small(2), 3, idx)
-    assert (u.figures[0].size, u.figures[1].size) == (450, 100)
+    u = generate_unknown(small(2, size_rule="extent"), 3, idx)
+    assert (u.figures[0].size, u.figures[1].size) == (450, 60)
     assert generate_unknown(small(2, size_match=False), 3, idx).figures[0].size is None
+
+
+# ------------------------------------------------------------------ size by the layout's reach (D18)
+
+
+def reach_index(centres, turnarounds):
+    """An index of centre figures ``C<i>`` with fit (approach, exit) and turnarounds ``A<i>``, all flown BB."""
+    rows = [fig(f"0{i}.1", "centre", fit={"BB": list(fit)}) for i, fit in enumerate(centres, 1)]
+    rows += [fig(f"A.{i}", "turnaround", fit={"BB": list(fit)}) for i, fit in enumerate(turnarounds, 1)]
+    return index(*rows)
+
+
+def pairs_made(idx, count, **changes):
+    return {generate_unknown(small(count, **changes), seed, idx).numbers for seed in range(60)}
+
+
+def test_a_turnaround_must_reach_the_exit_of_the_centre_figure_before_it():
+    # centre exit 100 m past the box centre; turnaround A.1 can take an approach at 120 m, A.2 only at 80 m
+    idx = reach_index([(-60, 100)], [(120, 200), (80, 200)])
+    assert pairs_made(idx, 2) == {("01.1", "A.1")}
+
+
+def test_a_centre_figure_must_fit_the_exit_of_the_turnaround_before_it():
+    # turnaround leaves up to 100 m toward the end; centre 02.1 starts 90 m before the centre line, 02.2 starts 150 m before
+    idx = index(fig("01.1", "centre", fit={"BB": [-50, 0]}), fig("A.1", "turnaround", fit={"BB": [300, 100]}),
+                fig("02.1", "centre", fit={"BB": [-90, 0]}), fig("03.1", "centre", fit={"BB": [-150, 0]}))
+    made = pairs_made(idx, 3, max_per_group_centre=1)
+    assert made and all(numbers[2] in ("01.1", "02.1") for numbers in made)
+    assert all(numbers[2] != "03.1" for numbers in made)
+
+
+def test_rounding_never_admits_a_join_that_does_not_fit():
+    import random
+
+    rng, checked = random.Random(5), 0
+    for trial in range(6):
+        centres = [(-rng.uniform(0, 150), rng.uniform(-50, 200)) for _ in range(4)]
+        turnarounds = [(rng.uniform(0, 220), rng.uniform(0, 250)) for _ in range(4)]
+        idx = reach_index(centres, turnarounds)
+        by_number = idx.by_number()
+        for seed in range(20):
+            try:
+                u = generate_unknown(small(5, size_step=rng.choice([1, 7, 10, 25]), size_margin=rng.choice([0.0, 10.0])),
+                                     seed, idx)
+            except InfeasibleError:
+                break
+            for a, b in zip(u.figures, u.figures[1:]):
+                assert joins_fit(by_number, a, b, u.settings.size_margin), (a.number, b.number)
+                checked += 1
+    assert checked > 100
+
+
+def test_margin_keeps_room_in_each_join():
+    idx = reach_index([(-60, 100)], [(105, 200)])
+    assert pairs_made(idx, 2, size_step=1) == {("01.1", "A.1")}
+    with pytest.raises(InfeasibleError):
+        UnknownGenerator(small(2, size_step=1, size_margin=10), idx)
+    assert Settings().size_margin == 10  # the preset keeps 10 m (plan D18: the table is sharp to about 10 m)
+
+
+def test_the_block_rounds_the_cautious_way():
+    idx = reach_index([(-60, 101)], [(105, 200)])
+    with pytest.raises(InfeasibleError):  # 101 m rounds up to 110 with 20 m blocks, the turnaround takes 105
+        UnknownGenerator(small(2), idx)
+    assert pairs_made(idx, 2, size_step=1) == {("01.1", "A.1")}
+
+
+def test_size_rule_off_and_figures_without_reach_data_are_unconstrained():
+    idx = reach_index([(-60, 500)], [(10, 200)])
+    with pytest.raises(InfeasibleError):
+        UnknownGenerator(small(2), idx)
+    assert pairs_made(idx, 2, size_match=False) == {("01.1", "A.1")}
+    bare = index(fig("01.1", "centre", extent=450), fig("A.1", "turnaround", extent=450))  # no fit data
+    assert pairs_made(bare, 2) == {("01.1", "A.1")}
+
+
+def test_a_pair_the_layout_cannot_reach_is_left_out_awkward_or_not():
+    idx = index(fig("01.1", "centre", pairs=("BB", "MM"), fit={"BB": [-60, 0]}),   # no fit for MM: the layout cannot fly it
+                fig("A.1", "turnaround", pairs=("BB", "MM"), fit={"BB": [200, 0], "MM": [200, 0]}))
+    for seed in range(10):
+        u = generate_unknown(small(2), seed, idx)
+        assert u.figures[0].exit_height == "B"
+    # a figure with data but no pair at all (L.9, L.10: the layout cannot fly them alone) is never drawn, awkward pairs allowed or not
+    unusable = index(fig("01.1", "centre", pairs=("MM!",), fit={}), fig("A.1", "turnaround", pairs=("MM",), fit={"MM": [200, 0]}))
+    for avoid in (True, False):
+        with pytest.raises(InfeasibleError):
+            UnknownGenerator(small(2, avoid_awkward=avoid), unusable)
+
+
+def test_a_pair_that_needs_the_wide_limits_counts_as_awkward():
+    idx = index(fig("01.1", "centre", pairs=("BB",), fit={"BB!": [-60, 0]}), fig("A.1", "turnaround", fit={"BB": [200, 0]}))
+    with pytest.raises(InfeasibleError):
+        UnknownGenerator(small(2), idx)
+    u = generate_unknown(small(2, avoid_awkward=False), 1, idx)
+    assert u.figures[0].awkward
+
+
+def test_fit_is_read_from_the_index_rows():
+    idx = index(fig("01.1", "centre", fit={"BB": [-60, 100], "MT!": [-10, 20]}))
+    fit = idx.figures[0].fit
+    assert (fit["BB"].approach, fit["BB"].exit, fit["BB"].awkward) == (-60, 100, False)
+    assert fit["MT"].awkward and index(fig("02.1")).figures[0].fit is None
 
 
 def test_a_pair_is_chosen_by_its_heights():

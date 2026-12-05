@@ -3,8 +3,9 @@
 ``Settings()`` is the FAI preset, so every default is a rule of the annex:
 
 1. entry matches the previous exit: attitude and height always; direction by alternation; size
-   (``size_match``, on in the preset): the space two joined figures take along the box must fit
-   (plan decision D11, a reading to be confirmed)
+   (``size_match``, on in the preset): a centre figure and the turnaround next to it must fit the box
+   together, by the layout's own reach table (``size_rule="fit"``, plan decision D18; ``"extent"`` is the
+   first reading, a fixed 300 m of half extents, D11)
 2. no figure twice: always on
 3. no centre figures twice from the same group, except group 23: ``max_per_group_centre``
 4. spins entered into the wind: ``spins_upwind``
@@ -30,6 +31,7 @@ FAMILIES: dict[str, frozenset[str]] = {
     "roll": frozenset({"23"}),
 }
 WEIGHTINGS = ("group", "figure")
+SIZE_RULES = ("fit", "extent")
 FAI_COUNT = 17
 FAI_K6 = 3
 FAI_K5 = 4
@@ -53,9 +55,11 @@ class Settings:
     spins_upwind: bool = True  # rule 4
     first_direction: str = "upwind"  # heading of the first centre figure; the headings alternate
     avoid_awkward: bool = True  # leave out height pairs the layout flags awkward
-    size_match: bool = True  # rule 1, size: a join may not ask for more box than there is (D11)
-    join_space: float = 300.0  # metres: half the extent of each figure at a join, together, at most this
-    size_step: float = 50.0  # metres: extents are rounded up to this in the chain (a size class)
+    size_match: bool = True  # rule 1, size: a join may not ask for more box than there is (D11, D18); False turns it off
+    size_rule: str = "fit"  # "fit": the layout's reach table (D18); "extent": the first reading, the 300 m rule
+    size_margin: float = 10.0  # metres of room "fit" keeps in each join beyond what the layout needs (D18: the table is sharp to about 10 m)
+    join_space: float = 300.0  # "extent" only: half the extent of each figure at a join, together, at most this
+    size_step: float | None = None  # metres: the size block; None is 20 for "fit" and 50 for "extent"
     weighting: str = "group"  # "group": each group equally likely at each slot (D8); "figure": each figure
     max_duration: float | None = None  # seconds, total of the template durations
     max_figure_duration: float | None = None
@@ -72,8 +76,12 @@ class Settings:
         unknown = self.require - FAMILIES.keys()
         if unknown:
             raise ValueError(f"unknown families {sorted(unknown)}; known: {sorted(FAMILIES)}")
-        if self.join_space <= 0 or self.size_step <= 0:
+        if self.join_space <= 0 or (self.size_step is not None and self.size_step <= 0):
             raise ValueError("join_space and size_step must be positive")
+        if self.size_rule not in SIZE_RULES:
+            raise ValueError(f"size_rule must be one of {SIZE_RULES}")
+        if self.size_margin < 0:
+            raise ValueError("size_margin must not be negative")
         if self.weighting not in WEIGHTINGS:
             raise ValueError(f"weighting must be one of {WEIGHTINGS}")
         if self.first_direction not in ("upwind", "downwind"):
