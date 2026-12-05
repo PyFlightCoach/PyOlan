@@ -375,16 +375,17 @@ def test_size_rule_off_and_figures_without_reach_data_are_unconstrained():
     assert pairs_made(bare, 2) == {("01.1", "A.1")}
 
 
-def test_a_pair_the_layout_cannot_reach_is_left_out_but_an_awkward_one_without_data_is_not():
+def test_a_pair_the_layout_cannot_reach_is_left_out_awkward_or_not():
     idx = index(fig("01.1", "centre", pairs=("BB", "MM"), fit={"BB": [-60, 0]}),   # no fit for MM: the layout cannot fly it
                 fig("A.1", "turnaround", pairs=("BB", "MM"), fit={"BB": [200, 0], "MM": [200, 0]}))
     for seed in range(10):
         u = generate_unknown(small(2), seed, idx)
         assert u.figures[0].exit_height == "B"
-    awkward = index(fig("01.1", "centre", pairs=("MM!",), fit={}), fig("A.1", "turnaround", pairs=("MM",), fit={"MM": [200, 0]}))
-    assert pairs_made(awkward, 2, avoid_awkward=False) == {("01.1", "A.1")}
-    with pytest.raises(InfeasibleError):
-        UnknownGenerator(small(2), awkward)
+    # a figure with data but no pair at all (L.9, L.10: the layout cannot fly them alone) is never drawn, awkward pairs allowed or not
+    unusable = index(fig("01.1", "centre", pairs=("MM!",), fit={}), fig("A.1", "turnaround", pairs=("MM",), fit={"MM": [200, 0]}))
+    for avoid in (True, False):
+        with pytest.raises(InfeasibleError):
+            UnknownGenerator(small(2, avoid_awkward=avoid), unusable)
 
 
 def test_a_pair_that_needs_the_wide_limits_counts_as_awkward():

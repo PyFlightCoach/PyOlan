@@ -126,8 +126,9 @@ def _fit_span(figure: IndexFigure, code: str, awkward: bool, settings: Settings,
     """(first block accepted, last block accepted, block offered) of a figure at a height pair, or ``None``.
 
     A figure with no reach data at all (a synthetic or older index) has no constraint: it accepts every
-    block and offers the neutral one. In an index with data, a pair the layout cannot reach at all is
-    left out; an awkward pair without data (it leaves the box a little) has no constraint.
+    block and offers the neutral one. In an index with data, a pair the layout cannot reach at all (the
+    figure laid out alone, wide limits included) is left out, awkward or not, so a figure with no pair
+    at all (L.7 to L.10, M.7 to M.10 at the time of writing) is never drawn.
     ``size_margin`` is room kept in each join, on the side that accepts.
     """
     centre = figure.kind == "centre"
@@ -136,7 +137,7 @@ def _fit_span(figure: IndexFigure, code: str, awkward: bool, settings: Settings,
         return neutral
     fit = figure.fit.get(code)
     if fit is None:
-        return neutral if awkward else None
+        return None
     margin = settings.size_margin
     if centre:  # accepts a turnaround's offer at or beyond -approach; offers its exit position, rounded up
         need = -fit.approach + margin
