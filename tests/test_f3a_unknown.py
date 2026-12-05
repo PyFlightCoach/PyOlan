@@ -28,11 +28,11 @@ from pyolan.f3a.unknown import (
 DATA = Path(__file__).parent / "data" / "f3a"
 
 
-def fig(number, kind="centre", k=3, pairs=("BB",), entry="U", exit="U", tags=(), duration=10.0, group=None):
+def fig(number, kind="centre", k=3, pairs=("BB",), entry="U", exit="U", tags=(), duration=10.0, group=None, extent=100):
     """One synthetic index row; ``pairs`` are height codes such as "BB" or "BM!" (awkward)."""
     return dict(
         number=number, group=group or number.split(".")[0], kind=kind, k=k, tags=list(tags),
-        variants=[dict(entry=entry, exit=exit, pairs=[p for p in pairs], duration=duration, extent=100)],
+        variants=[dict(entry=entry, exit=exit, pairs=[p for p in pairs], duration=duration, extent=extent)],
     )
 
 
@@ -84,6 +84,7 @@ def test_preset_follows_annex_5g2(fai_unknowns):
                 assert f.heading == "upwind", f.number
         for f, nxt in zip(figures, figures[1:]):                           # 1
             assert (f.exit_attitude, f.exit_height) == (nxt.entry_attitude, nxt.entry_height)
+            assert (f.size + nxt.size) / 2 <= unknown.settings.join_space   # 1, size (D11)
         for f in figures:                                                  # each step is a pair of the index
             variants = by_number[f.number].variants
             assert any(
@@ -240,6 +241,48 @@ def test_chain_follows_attitude_and_height():
         assert "02.1" not in u.numbers  # MM cannot be entered from, or left to, a BB figure
 
 
+# ------------------------------------------------------------------ size (D11)
+
+
+def test_size_class_rounds_up_and_joins_need_room():
+    from pyolan.f3a.unknown.index import size_class, sizes_fit
+
+    assert [size_class(e, 50) for e in (1, 50, 51, 81, 100, 452)] == [1, 1, 2, 2, 2, 10]
+    assert sizes_fit(10, 2, 50, 300)        # 500 m and 100 m: (500 + 100) / 2 = 300, just fits
+    assert not sizes_fit(10, 7, 50, 300)    # 500 m and 350 m: 425
+    assert sizes_fit(3, 7, 50, 300)         # 150 m and 350 m: 250
+
+
+def test_two_wide_figures_are_not_joined():
+    idx = index(
+        fig("01.1", "centre", extent=450), fig("01.2", "centre", extent=100),
+        fig("A.1", "turnaround", extent=300), fig("A.2", "turnaround", extent=100),
+    )
+    for seed in range(40):
+        u = generate_unknown(small(3, size_match=True), seed, idx)
+        for f, nxt in zip(u.figures, u.figures[1:]):
+            assert (f.size + nxt.size) / 2 <= 300
+        assert u.numbers[:2] != ("01.1", "A.1")
+    # off: the same index offers the wide pair
+    pairs = {generate_unknown(small(2, size_match=False), seed, idx).numbers for seed in range(60)}
+    assert ("01.1", "A.1") in pairs
+
+
+def test_size_match_can_make_a_request_infeasible_and_is_explained_by_turning_it_off():
+    idx = index(fig("01.1", "centre", extent=450), fig("A.1", "turnaround", extent=450))
+    with pytest.raises(InfeasibleError):
+        UnknownGenerator(small(2), idx)
+    assert "without size matching" in explain(idx, small(2))
+    assert generate_unknown(small(2, size_match=False), 1, idx).numbers == ("01.1", "A.1")
+
+
+def test_first_figure_has_no_size_constraint_and_size_is_reported():
+    idx = index(fig("01.1", "centre", extent=450), fig("A.1", "turnaround", extent=60))
+    u = generate_unknown(small(2), 3, idx)
+    assert (u.figures[0].size, u.figures[1].size) == (450, 100)
+    assert generate_unknown(small(2, size_match=False), 3, idx).figures[0].size is None
+
+
 def test_a_pair_is_chosen_by_its_heights():
     # centre 01.1 flies BB or TT, the turnaround takes only T in and T out: so 01.1 must be TT
     idx = index(fig("01.1", pairs=("BB", "TT")), fig("A.1", "turnaround", pairs=("TT",)),
@@ -392,3 +435,31 @@ def test_index_matches_the_parser_and_template(number, build_script):
     kind = "centre" if figures[0].info.position.name == "CENTRE" else "turnaround"
     assert entry.kind == kind
     assert entry.tags == frozenset(build_script.tags_of(number, row["text"], [dict(entry=v.entry) for v in entry.variants]))
+
+
+# ------------------------------------------------------------------ sequence_from_numbers
+
+
+def test_sequence_from_numbers_builds_a_positioned_sequence():
+    from schemas import aresti as a
+
+    from pyolan.f3a.unknown import load_catalogue, sequence_from_numbers
+
+    catalogue = load_catalogue(DATA / "rulebook_2026.json")
+    unknown = generate_unknown(Settings(), 5)
+    sequence = sequence_from_numbers(unknown.numbers, catalogue, name="seed 5")
+    assert (sequence.name, sequence.rules, len(sequence.figures)) == ("seed 5", "f3a", 17)
+    infos = [(f.figures[0] if isinstance(f, a.Option) else f).info for f in sequence.figures]
+    assert [i.short_name for i in infos] == [f"m{i}" for i in range(17)]
+    assert [i.sequence_position for i in infos][0] is not None and infos[8].sequence_position is None
+    assert [i.k for i in infos] == [f.k for f in unknown.figures]
+    for figure in sequence.figures:  # every member of an Option carries the same short name
+        members = figure.figures if isinstance(figure, a.Option) else [figure]
+        assert len({m.info.short_name for m in members}) == 1
+
+
+def test_sequence_from_numbers_names_a_missing_number():
+    from pyolan.f3a.unknown import load_catalogue, sequence_from_numbers
+
+    with pytest.raises(KeyError, match="99.99"):
+        sequence_from_numbers(["99.99"], load_catalogue(DATA / "rulebook_2026.json"))

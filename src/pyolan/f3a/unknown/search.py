@@ -20,7 +20,7 @@ from functools import cached_property
 
 import numpy as np
 
-from .index import START, FigureIndex, IndexFigure, state_of
+from .index import START, STATES, FigureIndex, IndexFigure, size_class, sizes_fit, state_of
 from .rules import FAMILIES, Settings
 
 MAX_ATTEMPTS = 200
@@ -30,18 +30,35 @@ class InfeasibleError(ValueError):
     """No unknown satisfies the settings; the message says which constraint is the first to fail."""
 
 
-def transitions(figure: IndexFigure, avoid_awkward: bool) -> dict[tuple[int, int], bool]:
+def max_size_class(index: FigureIndex, settings: Settings) -> int:
+    """The largest size class in the index, or 0 when size matching is off (one block of chain states)."""
+    if not settings.size_match:
+        return 0
+    return max((size_class(v.extent, settings.size_step) for f in index.figures for v in f.variants), default=1)
+
+
+def transitions(figure: IndexFigure, avoid_awkward: bool, settings: Settings | None = None,
+                top_class: int = 0) -> dict[tuple[int, int], bool]:
     """(enter, leave) -> awkward over the figure's usable variants and height pairs.
 
-    A pair reachable both cleanly and awkwardly counts as clean.
+    A pair reachable both cleanly and awkwardly counts as clean. With size matching (``top_class``
+    above 0) the leave state carries the variant's size class, and the enter states are those of
+    every previous size class that fits it (``sizes_fit``).
     """
     out: dict[tuple[int, int], bool] = {}
     for variant in figure.variants:
+        if top_class:
+            own = size_class(variant.extent, settings.size_step)
+            before = [c for c in range(1, top_class + 1) if sizes_fit(c, own, settings.size_step, settings.join_space)]
+        else:
+            own, before = 0, [0]
         for pair in variant.pairs:
             if avoid_awkward and pair.awkward:
                 continue
-            key = (state_of(variant.entry, pair.entry), state_of(variant.exit, pair.exit))
-            out[key] = out.get(key, True) and pair.awkward
+            leave = state_of(variant.exit, pair.exit, own)
+            for c in before:
+                key = (state_of(variant.entry, pair.entry, c), leave)
+                out[key] = out.get(key, True) and pair.awkward
     return out
 
 
@@ -77,7 +94,8 @@ class Table:
         self.k_cap = settings.k_max
         self.a_cap = settings.k6[1]
         self.b_cap = settings.k5[1]
-        self.trans = {f.number: transitions(f, settings.avoid_awkward) for f in index.figures}
+        self.top_class = max_size_class(index, settings)
+        self.trans = {f.number: transitions(f, settings.avoid_awkward, settings, self.top_class) for f in index.figures}
         self.pool: list[dict[str, list[IndexFigure]]] = []  # per slot: group -> figures
         for slot in range(settings.count):
             groups: dict[str, list[IndexFigure]] = defaultdict(list)
@@ -92,7 +110,7 @@ class Table:
 
     @property
     def shape(self) -> tuple[int, int, int, int, int]:
-        return (7, self.k_cap + 1, self.a_cap + 1, self.b_cap + 1, self.masks)
+        return (STATES * (self.top_class + 1), self.k_cap + 1, self.a_cap + 1, self.b_cap + 1, self.masks)
 
     def _final(self) -> np.ndarray:
         s = self.settings
@@ -214,6 +232,7 @@ def explain(index: FigureIndex, settings: Settings) -> str:
             max_figure_k=None, max_figure_duration=None)),
         ("avoiding awkward heights", settings.replace(avoid_awkward=False)),
         ("the spin rule", settings.replace(spins_upwind=False)),
+        ("size matching", settings.replace(size_match=False)),
     ]
     advice = next((f"; without {label} they could be met" for label, candidate in relaxed if fits(candidate)), "")
     return f"total K {settings.k_min}-{settings.k_max} is out of reach: {reach}{advice}"

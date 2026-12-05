@@ -6,7 +6,7 @@ import random
 from dataclasses import dataclass
 from functools import lru_cache
 
-from .index import ATTITUDES, HEIGHTS, FigureIndex, load_index
+from .index import FigureIndex, load_index, split_state
 from .rules import Settings
 from .search import MAX_ATTEMPTS, InfeasibleError, Table, explain, sample
 
@@ -26,6 +26,7 @@ class GeneratedFigure:
     exit_height: str
     duration: float  # seconds, template at default sizes
     awkward: bool  # the chosen height pair is one the layout flags awkward
+    size: float | None  # metres along the box, rounded up to the size step; None without size matching
     tags: tuple[str, ...]
 
 
@@ -102,18 +103,21 @@ class UnknownGenerator:
 
     def _figure(self, slot, figure, enter, leave, awkward) -> GeneratedFigure:
         s = self.settings
+        entry_attitude, entry_height, _ = split_state(enter)
+        exit_attitude, exit_height, size = split_state(leave)
         return GeneratedFigure(
             number=figure.number,
             group=figure.group,
             kind=figure.kind,
             k=figure.k,
             heading="upwind" if s.slot_upwind(slot) else "downwind",
-            entry_attitude=ATTITUDES[enter // 3],
-            entry_height=HEIGHTS[enter % 3],
-            exit_attitude=ATTITUDES[leave // 3],
-            exit_height=HEIGHTS[leave % 3],
+            entry_attitude=entry_attitude,
+            entry_height=entry_height,
+            exit_attitude=exit_attitude,
+            exit_height=exit_height,
             duration=figure.duration,
             awkward=awkward,
+            size=size * s.size_step if s.size_match else None,
             tags=tuple(sorted(figure.tags)),
         )
 

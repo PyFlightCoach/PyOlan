@@ -15,6 +15,7 @@ Any index can be passed to the generator, so tests use small synthetic ones.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import files
@@ -22,15 +23,44 @@ from importlib.resources import files
 ATTITUDES = ("U", "I")
 HEIGHTS = ("B", "M", "T")  # bottom, middle, top
 START = 6  # chain state before the first figure: any entry
+STATES = 7  # level attitude and height (0-5) plus the free start; one block of states per size class
 
 
-def state_of(attitude: str, height: str) -> int:
-    """The chain state (level attitude, height) as 0-5; 6 is the free start."""
-    return ATTITUDES.index(attitude) * 3 + HEIGHTS.index(height)
+def state_of(attitude: str, height: str, size: int = 0) -> int:
+    """The chain state (level attitude, height) as 0-5, plus ``STATES`` per size class (plan D11).
+
+    6 is the free start. Size 0 is the whole chain when size matching is off.
+    """
+    return size * STATES + ATTITUDES.index(attitude) * 3 + HEIGHTS.index(height)
+
+
+def split_state(state: int) -> tuple[str, str, int]:
+    """(attitude, height, size class) of a chain state; not defined for the free start."""
+    size, base = divmod(state, STATES)
+    return ATTITUDES[base // 3], HEIGHTS[base % 3], size
 
 
 def state_name(state: int) -> str:
-    return "any" if state == START else f"{ATTITUDES[state // 3]}{HEIGHTS[state % 3]}"
+    if state == START:
+        return "any"
+    attitude, height, size = split_state(state)
+    return f"{attitude}{height}" + (f"/{size}" if size else "")
+
+
+def size_class(extent: float, step: float) -> int:
+    """The size class of an extent in metres: rounded up to the next ``step``, so 1 is the narrowest.
+
+    Rounding up is the cautious reading: a figure is never counted narrower than it is.
+    """
+    return max(1, math.ceil(extent / step - 1e-9))
+
+
+def sizes_fit(a: int, b: int, step: float, join_space: float) -> bool:
+    """Whether two figures joined end to start fit: half the extent of each, together, within ``join_space``.
+
+    ``a`` and ``b`` are size classes; the extent used is the class upper edge, ``class * step``.
+    """
+    return (a + b) * step / 2 <= join_space + 1e-9
 
 
 @dataclass(frozen=True)
