@@ -20,46 +20,15 @@ from functools import cached_property
 
 import numpy as np
 
-from .index import START, STATES, FigureIndex, IndexFigure, size_class, sizes_fit, state_of
+from .index import START, STATES, FigureIndex, IndexFigure
 from .rules import FAMILIES, Settings
+from .size import Edge, block_count, edges as figure_edges, first_edges
 
 MAX_ATTEMPTS = 200
 
 
 class InfeasibleError(ValueError):
     """No unknown satisfies the settings; the message says which constraint is the first to fail."""
-
-
-def max_size_class(index: FigureIndex, settings: Settings) -> int:
-    """The largest size class in the index, or 0 when size matching is off (one block of chain states)."""
-    if not settings.size_match:
-        return 0
-    return max((size_class(v.extent, settings.size_step) for f in index.figures for v in f.variants), default=1)
-
-
-def transitions(figure: IndexFigure, avoid_awkward: bool, settings: Settings | None = None,
-                top_class: int = 0) -> dict[tuple[int, int], bool]:
-    """(enter, leave) -> awkward over the figure's usable variants and height pairs.
-
-    A pair reachable both cleanly and awkwardly counts as clean. With size matching (``top_class``
-    above 0) the leave state carries the variant's size class, and the enter states are those of
-    every previous size class that fits it (``sizes_fit``).
-    """
-    out: dict[tuple[int, int], bool] = {}
-    for variant in figure.variants:
-        if top_class:
-            own = size_class(variant.extent, settings.size_step)
-            before = [c for c in range(1, top_class + 1) if sizes_fit(c, own, settings.size_step, settings.join_space)]
-        else:
-            own, before = 0, [0]
-        for pair in variant.pairs:
-            if avoid_awkward and pair.awkward:
-                continue
-            leave = state_of(variant.exit, pair.exit, own)
-            for c in before:
-                key = (state_of(variant.entry, pair.entry, c), leave)
-                out[key] = out.get(key, True) and pair.awkward
-    return out
 
 
 def family_mask(figure: IndexFigure, require: tuple[str, ...]) -> int:
@@ -94,13 +63,13 @@ class Table:
         self.k_cap = settings.k_max
         self.a_cap = settings.k6[1]
         self.b_cap = settings.k5[1]
-        self.top_class = max_size_class(index, settings)
-        self.trans = {f.number: transitions(f, settings.avoid_awkward, settings, self.top_class) for f in index.figures}
+        self.blocks = block_count(index, settings)
+        self.edges = {f.number: figure_edges(f, settings, self.blocks) for f in index.figures}
         self.pool: list[dict[str, list[IndexFigure]]] = []  # per slot: group -> figures
         for slot in range(settings.count):
             groups: dict[str, list[IndexFigure]] = defaultdict(list)
             for figure in index.figures:
-                if self.trans[figure.number] and allowed(figure, settings, slot):
+                if self.edges[figure.number] and allowed(figure, settings, slot):
                     groups[figure.group].append(figure)
             self.pool.append(dict(groups))
 
@@ -110,7 +79,7 @@ class Table:
 
     @property
     def shape(self) -> tuple[int, int, int, int, int]:
-        return (STATES * (self.top_class + 1), self.k_cap + 1, self.a_cap + 1, self.b_cap + 1, self.masks)
+        return (STATES * self.blocks, self.k_cap + 1, self.a_cap + 1, self.b_cap + 1, self.masks)
 
     def _final(self) -> np.ndarray:
         s = self.settings
@@ -131,10 +100,10 @@ class Table:
         classes: dict[tuple, None] = {}
         for figures in self.pool[slot].values():
             for figure in figures:
-                trans = frozenset(self.trans[figure.number])
+                found = self.edges[figure.number]
                 if slot == 0:  # the first entry is free
-                    trans = frozenset((START, leave) for _, leave in trans)
-                classes[(figure.k, family_mask(figure, self.require), trans)] = None
+                    found = first_edges(found)
+                classes[(figure.k, family_mask(figure, self.require), found)] = None
         return classes
 
     def _step(self, nxt: np.ndarray, k: int, mask_bits: int, da: int, db: int, leave: int) -> np.ndarray | None:
@@ -149,12 +118,12 @@ class Table:
         reach = [None] * n + [self._final()]
         for slot in range(n - 1, -1, -1):
             cur = np.zeros(self.shape, dtype=bool)
-            for k, mask_bits, trans in self._classes(slot):
+            for k, mask_bits, found in self._classes(slot):
                 da, db = int(k == 6), int(k == 5)
-                for enter, leave in trans:
-                    src = self._step(reach[slot + 1], k, mask_bits, da, db, leave)
+                for edge in found:
+                    src = self._step(reach[slot + 1], k, mask_bits, da, db, edge.leave)
                     if src is not None:
-                        cur[enter, : src.shape[0], : src.shape[1], : src.shape[2], :] |= src
+                        cur[edge.enters(), : src.shape[0], : src.shape[1], : src.shape[2], :] |= src
             reach[slot] = cur
         return reach
 
@@ -172,11 +141,14 @@ class Table:
                 if k + figure.k > self.k_cap or a + da > self.a_cap or b + db > self.b_cap:
                     continue
                 bits = family_mask(figure, self.require)
-                for (enter, leave), awkward in self.trans[figure.number].items():
-                    if slot > 0 and enter != chain:
+                options: dict[tuple[int, int], bool] = {}
+                for edge in self.edges[figure.number]:
+                    if slot > 0 and not edge.accepts(chain):
                         continue
-                    if self.reach[slot + 1][leave, k + figure.k, a + da, b + db, mask | bits]:
-                        out.append((figure, enter, leave, awkward))
+                    if self.reach[slot + 1][edge.leave, k + figure.k, a + da, b + db, mask | bits]:
+                        key = (chain if slot else edge.base, edge.leave)
+                        options[key] = options.get(key, True) and edge.awkward
+                out.extend((figure, enter, leave, awkward) for (enter, leave), awkward in options.items())
         return out
 
 
@@ -191,14 +163,15 @@ class Table:
         now[START, 0, 0, 0, 0] = True
         for slot in range(s.count):
             nxt = np.zeros(self.shape, dtype=bool)
-            for k, mask_bits, trans in self._classes(slot):
+            for k, mask_bits, found in self._classes(slot):
                 da, db = int(k == 6), int(k == 5)
                 if k > self.k_cap or da > self.a_cap or db > self.b_cap:
                     continue
-                for enter, leave in trans:
+                for edge in found:
                     for m in range(self.masks):
-                        nxt[leave, k:, da:, db:, m | mask_bits] |= now[enter, : self.k_cap + 1 - k,
-                                                                      : self.a_cap + 1 - da, : self.b_cap + 1 - db, m]
+                        nxt[edge.leave, k:, da:, db:, m | mask_bits] |= now[edge.enters(), : self.k_cap + 1 - k,
+                                                                           : self.a_cap + 1 - da,
+                                                                           : self.b_cap + 1 - db, m].any(axis=0)
             now = nxt
         a = np.arange(self.a_cap + 1)
         b = np.arange(self.b_cap + 1)

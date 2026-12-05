@@ -18,7 +18,7 @@ from .generate import (
     UnknownGenerator,
     generate_unknown,
 )
-from .index import FigureIndex, IndexFigure, Pair, Variant, load_index
+from .index import Fit, FigureIndex, IndexFigure, Pair, Variant, load_index
 from .rules import FAMILIES, Settings, fai_2026, scaled, target_k
 from .search import InfeasibleError, explain, reachable_k
 
@@ -29,6 +29,7 @@ __all__ = [
     "FAMILIES",
     "GENERATOR_VERSION",
     "FigureIndex",
+    "Fit",
     "GeneratedFigure",
     "GeneratedUnknown",
     "IndexFigure",

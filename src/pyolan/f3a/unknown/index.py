@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib.resources import files
 
@@ -77,6 +77,22 @@ class Pair:
 
 
 @dataclass(frozen=True)
+class Fit:
+    """How far along the box one figure reaches at one (entry, exit) height pair (plan decision D18).
+
+    Metres along the figure's heading from the box centre line, measured by the layout's own linear
+    program over the sizes it allows (FlightAnalysis ``layout.reach``). ``approach`` is the furthest
+    forward the figure's approach point, the previous figure's exit, may be. ``exit`` is, for a centre
+    figure, the least the exit can be, and for a turnaround the greatest. ``awkward``: only the wider
+    size limits reach this pair.
+    """
+
+    approach: float
+    exit: float
+    awkward: bool = False
+
+
+@dataclass(frozen=True)
 class Variant:
     entry: str  # level attitude at entry, "U" or "I"
     exit: str
@@ -97,6 +113,9 @@ class IndexFigure:
     k: int
     tags: frozenset[str]
     variants: tuple[Variant, ...]
+    # Reach per height pair ("BB", "MT"), from the layout's own model; ``None`` when the index has
+    # none (a synthetic or older index): the figure then takes part in no size matching by fit.
+    fit: dict[str, Fit] | None = field(default=None, compare=False)
 
     @property
     def duration(self) -> float:
@@ -138,6 +157,9 @@ class FigureIndex:
                     )
                     for v in row["variants"]
                 ),
+                fit=None if "fit" not in row else {
+                    code.rstrip("!"): Fit(values[0], values[1], code.endswith("!")) for code, values in row["fit"].items()
+                },
             )
             for row in data["figures"]
         )

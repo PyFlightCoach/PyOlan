@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass
 from functools import lru_cache
@@ -10,7 +11,8 @@ from .index import FigureIndex, load_index, split_state
 from .rules import Settings
 from .search import MAX_ATTEMPTS, InfeasibleError, Table, explain, sample
 
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2  # 2: size matching by the layout's reach table (plan D18)
+SIZE_ROUND = 10.0  # metres: the reported size is the template extent rounded up to this
 
 
 @dataclass(frozen=True)
@@ -26,7 +28,7 @@ class GeneratedFigure:
     exit_height: str
     duration: float  # seconds, template at default sizes
     awkward: bool  # the chosen height pair is one the layout flags awkward
-    size: float | None  # metres along the box, rounded up to the size step; None without size matching
+    size: float | None  # template extent along the box in metres, rounded up to 10; None without size matching
     tags: tuple[str, ...]
 
 
@@ -104,7 +106,7 @@ class UnknownGenerator:
     def _figure(self, slot, figure, enter, leave, awkward) -> GeneratedFigure:
         s = self.settings
         entry_attitude, entry_height, _ = split_state(enter)
-        exit_attitude, exit_height, size = split_state(leave)
+        exit_attitude, exit_height, _ = split_state(leave)
         return GeneratedFigure(
             number=figure.number,
             group=figure.group,
@@ -117,7 +119,7 @@ class UnknownGenerator:
             exit_height=exit_height,
             duration=figure.duration,
             awkward=awkward,
-            size=size * s.size_step if s.size_match else None,
+            size=float(math.ceil(figure.variants[0].extent / SIZE_ROUND) * SIZE_ROUND) if s.size_match else None,
             tags=tuple(sorted(figure.tags)),
         )
 
