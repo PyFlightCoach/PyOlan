@@ -11,7 +11,7 @@ from .index import FigureIndex, load_index, split_state
 from .rules import Settings
 from .search import MAX_ATTEMPTS, InfeasibleError, Table, explain, sample
 
-GENERATOR_VERSION = 2  # 2: size matching by the layout's reach table (plan D18)
+GENERATOR_VERSION = 3  # 2: size matching by the layout's reach table (plan D18); 3: usg_only (feedback 2026-12-06)
 SIZE_ROUND = 10.0  # metres: the reported size is the template extent rounded up to this
 
 
