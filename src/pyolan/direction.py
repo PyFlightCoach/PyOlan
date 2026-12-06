@@ -111,6 +111,11 @@ class FigureDirection:
     # figure is written to start in the other one; OpenAero autocorrects such a
     # join, parse_olan raises (D2)
     entry_conflict: int | None = None
+    # OpenAero's figCheckLine, what its rules worker checks: the base figure's
+    # aresti number, then for every roll position a space and the roll elements,
+    # ";" between elements turning the same way and "," between opposite ones,
+    # "0.0.0.0" for an empty position ("8.5.2.1 9.1.2.2 0.0.0.0")
+    check_line: str = ""
 
     @staticmethod
     def _physical(direction: int, attitude: int) -> int:
@@ -137,6 +142,15 @@ class FigureDirection:
 
     def entry_heading(self, wind: p.Heading = p.Heading.LTOR) -> p.Heading:
         return physical_to_heading(self.entry_physical, wind)
+
+
+def _finish_check_line(line: str) -> str:
+    """An empty roll position reads 0.0.0.0 (buildFigure, end)."""
+    while "  " in line or line.endswith(" "):
+        line = line.replace("  ", " 0.0.0.0 ", 1)
+        if line.endswith(" "):
+            line = line[:-1] + " 0.0.0.0"
+    return line
 
 
 def physical_to_heading(physical: int, wind: p.Heading = p.Heading.LTOR) -> p.Heading:
@@ -476,6 +490,7 @@ class DirectionState:
             ctx.aresti.append(aresti)
             ctx.k_powered += k_powered
             ctx.k_glider += _glider_k(k_powered, k_glider)
+            ctx.check_line = aresti
         else:
             ctx.k_known = False
         ctx.neg_load = 1 if 90 < self.attitude < 270 else 0
@@ -508,6 +523,7 @@ class DirectionState:
             pattern,
             draw,
             0 if _ROLL_BEFORE_BASE.match(pattern) else 1,
+            check_line=_finish_check_line(ctx.check_line) if ctx.k_known else "",
         )
 
     def _walk(self, ctx: "_FigureContext", rollnr: int) -> None:
@@ -583,11 +599,16 @@ class DirectionState:
         roll_top_after: float,
     ) -> tuple[int, bool, float]:
         """The roll position '_' of the drawing string (~line 870 to 1160)."""
+        # a space on the check line before every possible roll (figpat.fullroll)
+        ctx.check_line += " "
+        ctx.slot_extents = []
         if rollnr < len(ctx.roll):
             att_changed = 0
             roll_sum = 0
             for r in ctx.roll[rollnr]:
+                n_before = len(ctx.aresti)
                 self._roll_k(ctx, r, roll_sum)
+                ctx.check_roll(n_before, r.extent)
                 ctx.low_k_flick = True
                 roll_sum += r.extent
                 if (roll_sum + 180) % 360 == 0:
@@ -626,7 +647,9 @@ class DirectionState:
                 code = {90: "4", 180: "2", 270: "3"}.get(abs(int(correction)))
                 prefix = ROLL_ATTITUDES.get(int(self.attitude) % 360)
                 if code and prefix is not None:
+                    n_before = len(ctx.aresti)
                     self._add_roll_k(ctx, prefix + code)
+                    ctx.check_roll(n_before, correction)
             if roll_top:
                 if kind == 2:
                     roll_top_after = -roll_top_after
@@ -837,6 +860,17 @@ class _FigureContext:
     neg_load: int = 0  # OA.negLoad
     low_k_flick: bool = False  # buildFigure's lowKFlick
     corrections: list[tuple[int, int]] = field(default_factory=list)
+    check_line: str = ""  # figCheckLine (buildFigure)
+    slot_extents: list[float] = field(default_factory=list)  # rolls on this position
+
+    def check_roll(self, n_before: int, extent: float) -> None:
+        """Add the roll elements found since n_before aresti numbers to the check
+        line ("Check if there was a roll before the current one", buildFigure)."""
+        for aresti in self.aresti[n_before:]:
+            if self.slot_extents:
+                self.check_line += ";" if extent / self.slot_extents[-1] > 0 else ","
+            self.check_line += aresti
+        self.slot_extents.append(extent)
 
 
 def walk_olan(tokens: list[str]) -> list[FigureDirection]:

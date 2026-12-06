@@ -21,6 +21,14 @@ Corpora:
   slot, and class-boundary fills (4, 3, 34 on & slots; spins on $ slots).
 * syntax: a fixed set of figures in drawing and notation variations.
 * regressions: tests/data/openaero/regressions.txt (add with add_regression.py).
+
+Sequence rules (oa-rules.js runs OpenAero's own rules worker):
+
+* rule_files: src/pyolan/data/openaero_rules.json, the rule files of the rule sets
+  pyolan.openaero_rules reads (export-rules.js);
+* rules: tests/data/openaero/expected/rules.json.gz, OpenAero's alerts, check
+  lines and K for seeded random sequences under each unknown programme of IAC,
+  CIVA and IMAC, and for sequences of the Aresti unknown generator.
 """
 
 from __future__ import annotations
@@ -43,6 +51,7 @@ REGRESSIONS = DATA / "regressions.txt"
 SEED = 1
 
 sys.path.insert(0, str(PACKAGE / "tests"))
+sys.path.insert(0, str(PACKAGE / "src"))  # this checkout's pyolan, for the rules corpus
 from openaero import canonical as C  # noqa: E402
 
 
@@ -390,6 +399,95 @@ def export_tables(oa: Path) -> None:
     print(f"tables: {len(figures)} bases, {len(rolls)} rolls", file=sys.stderr)
 
 
+def export_rule_files(oa: Path) -> None:
+    subprocess.run(
+        ["node", str(HERE / "export-rules.js"), str(oa),
+         str(PACKAGE / "src" / "pyolan" / "data" / "openaero_rules.json")],
+        check=True, cwd=HERE,
+    )
+
+
+# The programmes of the rules corpus: every unknown programme the Aresti unknown
+# generator uses, and the variants OpenAero has beside them.
+RULE_PROGRAMMES = [
+    ("CIVA", "Unlimited", "Unknown1"), ("CIVA", "Advanced", "Unknown2"), ("CIVA", "Intermediate", "Unknown3"),
+    ("CIVA", "Advanced", "Unknown1"), ("CIVA", "Intermediate", "Unknown1"),
+    ("IAC", "Intermediate", "Unknown"), ("IAC", "Advanced", "Unknown"),
+    ("IMAC", "Sportsman", "Unknown"), ("IMAC", "Intermediate", "Unknown"), ("IMAC", "Advanced", "Unknown"),
+    ("IMAC", "Unlimited", "Unknown"), ("IMAC", "Invitational", "Unknown"), ("IMAC", "Advanced", "Alt-Unknown"),
+]
+
+
+def rules_cases(per_programme: int = 12, seed: int = SEED) -> list[dict]:
+    """Random sequences of catalogue figures with random rolls (most break some
+    rule), linked in attitude, then generated unknowns (which break none)."""
+    from pyolan.aresti_unknown import PRESETS, Settings, generate_unknown
+    from pyolan.aresti_unknown.figures import build, slot_fills, variants
+
+    rng = random.Random(seed)
+    fills = {m: slot_fills(m) for m in "_^&$~"}
+    vs = variants()
+    cases = []
+    for rules, cat, prog in RULE_PROGRAMMES:
+        for _ in range(per_programme):
+            att, toks = 0, []
+            n = rng.randint(4, 12)
+            while len(toks) < n:
+                v = rng.choice([v for v in vs if v.entry == att])
+                chosen = tuple(
+                    rng.choice(fills[m]) if rng.random() < 0.6 or "" not in fills[m] else "" for m in v.markers
+                )
+                b = build(v, chosen)
+                if b is not None:
+                    toks.append(b.olan)
+                    att = v.exit
+            cases.append({"rules": rules, "category": cat, "program": prog, "text": " ".join(toks)})
+    for (rules, cat), preset in PRESETS.items():
+        if preset.programme.endswith("-Rulebook") and cat == "Unlimited":
+            continue  # IAC Unlimited: OpenAero has no section for it
+        g = generate_unknown(Settings(rules=rules, category=cat, seed=seed))
+        prog = preset.programme.removesuffix("-Rulebook")
+        cases.append({"rules": rules, "category": cat, "program": prog, "text": g.olan, "generated": True})
+    return cases
+
+
+def export_rules(oa: Path) -> None:
+    cases = rules_cases()
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+        json.dump(cases, fh)
+        path = fh.name
+    try:
+        res = subprocess.run(
+            ["node", str(HERE / "oa-rules.js"), str(oa), "--file", path],
+            check=True, capture_output=True, text=True, cwd=HERE,
+        )
+    finally:
+        Path(path).unlink()
+    out = json.loads(res.stdout)
+    rows = []
+    for case, r in zip(cases, out["cases"]):
+        if "error" in r:
+            raise RuntimeError(f"OpenAero failed on {case}: {r['error'][:300]}")
+        rows.append({
+            **case,
+            "sequence_text": r["sequence_text"],
+            "alerts": r["alerts"],
+            "figures": [
+                {"s": f["string"], "aresti": f["aresti"], "k": sum(int(k) for k in f["k"]),
+                 "check": f["checkLine"], "additional": f["additional"]}
+                for f in r["figures"]
+            ],
+        })
+    EXPECTED.mkdir(parents=True, exist_ok=True)
+    doc = {"provenance": provenance(None, {"harness_version": out["harness_version"]}, corpus="rules", seed=SEED),
+           "cases": rows}
+    data = json.dumps(doc, separators=(",", ":"), sort_keys=True).encode()
+    with open(EXPECTED / "rules.json.gz", "wb") as fh:
+        with gzip.GzipFile(fileobj=fh, mode="wb", mtime=0, filename="") as gz:
+            gz.write(data)
+    print(f"rules: {len(rows)} sequences, {sum(len(r['alerts']) for r in rows)} alerts", file=sys.stderr)
+
+
 STEPS = {
     "tables": export_tables,
     "figures": export_figures,
@@ -397,6 +495,8 @@ STEPS = {
     "catalogue": export_catalogue,
     "syntax": export_syntax,
     "regressions": export_regressions,
+    "rule_files": export_rule_files,
+    "rules": export_rules,
 }
 
 
