@@ -500,17 +500,21 @@ def test_spin_tag_marks_the_spin_figures():
         f"J.{i}" for i in range(38, 46)}
 
 
-def test_every_figure_but_two_can_be_flown_at_some_height():
-    """L.7 and L.8 (humpty bumps across the box) have no feasible pair in the derived set."""
+UNFLYABLE = {"L.7", "L.8", "L.9", "L.10", "M.7", "M.8", "M.9", "M.10"}
+
+
+def test_every_figure_but_eight_can_be_flown_at_some_height():
+    """L.7 to L.10 and M.7 to M.10 (humpty bumps and rolling turns across the box) have no feasible pair in the
+    derived set: the layout cannot fly them alone at any height pair (D13 re-derive, 2026-12-06)."""
     unusable = {f.number for f in load_index().figures if not any(v.pairs for v in f.variants)}
-    assert unusable == {"L.7", "L.8"}
+    assert unusable == UNFLYABLE
 
 
 def test_generated_numbers_exist_and_avoid_unusable_figures():
     idx = load_index().by_number()
     for seed in range(20):
         for number in generate_unknown(Settings(), seed).numbers:
-            assert number in idx and number not in ("L.7", "L.8")
+            assert number in idx and number not in UNFLYABLE
 
 
 # ------------------------------------------------------------------ the index against the parser
