@@ -22,6 +22,7 @@ import numpy as np
 
 from .index import START, STATES, FigureIndex, IndexFigure
 from .rules import FAMILIES, Settings
+from .usg import restrict_to_usg
 from .size import Edge, block_count, edges as figure_edges, first_edges
 
 MAX_ATTEMPTS = 200
@@ -56,7 +57,8 @@ class Table:
     """The reachability table of one set of settings over one index."""
 
     def __init__(self, index: FigureIndex, settings: Settings):
-        self.index = index
+        self.index = restrict_to_usg(index) if settings.usg_only else index
+        index = self.index
         self.settings = settings
         self.require = tuple(sorted(settings.require))
         self.masks = 1 << len(self.require)
@@ -200,6 +202,7 @@ def explain(index: FigureIndex, settings: Settings) -> str:
     relaxed = [
         ("the required families", settings.replace(require=frozenset())),
         ("the K6 and K5 counts", settings.replace(k6=(0, settings.count), k5=(0, settings.count))),
+        ("the USG heights", settings.replace(usg_only=False)),
         ("the exclusions and caps", settings.replace(
             exclude_groups=frozenset(), exclude_numbers=frozenset(), exclude_tags=frozenset(),
             max_figure_k=None, max_figure_duration=None)),

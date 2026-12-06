@@ -9,6 +9,8 @@
 2. no figure twice: always on
 3. no centre figures twice from the same group, except group 23: ``max_per_group_centre``
 4. spins entered into the wind: ``spins_upwind``
+   Beside the annex, ``usg_only`` (on in the preset) keeps a figure to the entry and exit heights the
+   official USG generator gives it (feedback 2026-12-06), cutting our feasible pairs to the intersection
 5. three K6 and 6. four K5: ``k6``, ``k5``
 7. 17 figures, 9 centre (5 upwind, 4 downwind) and 8 turnaround (4 left, 4 right): ``count``;
    the figures alternate centre and turnaround starting on a centre figure, upwind first
@@ -55,6 +57,7 @@ class Settings:
     spins_upwind: bool = True  # rule 4
     first_direction: str = "upwind"  # heading of the first centre figure; the headings alternate
     avoid_awkward: bool = True  # leave out height pairs the layout flags awkward
+    usg_only: bool = True  # draw only the entry and exit heights the USG generator allows a figure (usg.py)
     size_match: bool = True  # rule 1, size: a join may not ask for more box than there is (D11, D18); False turns it off
     size_rule: str = "fit"  # "fit": the layout's reach table (D18); "extent": the first reading, the 300 m rule
     size_margin: float = 10.0  # metres of room "fit" keeps in each join beyond what the layout needs (D18: the table is sharp to about 10 m)
