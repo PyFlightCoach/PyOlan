@@ -139,7 +139,7 @@ def test_deterministic_and_seed_returned():
 
 def test_result_records_provenance():
     unknown = generate_unknown(Settings(), 3)
-    assert (unknown.catalogue_edition, unknown.index_version, unknown.generator_version) == ("2026", 2, 2)
+    assert (unknown.catalogue_edition, unknown.index_version, unknown.generator_version) == ("2026", 2, 3)
     assert unknown.settings == Settings()
     assert unknown.duration == pytest.approx(sum(f.duration for f in unknown.figures), abs=0.15)
 
@@ -583,3 +583,179 @@ def test_sequence_from_numbers_names_a_missing_number():
 
     with pytest.raises(KeyError, match="99.99"):
         sequence_from_numbers(["99.99"], load_catalogue(DATA / "rulebook_2026.json"))
+
+
+# ------------------------------------------------------------------ the USG restriction (feedback 2026-12-06)
+
+USG_SCRIPT = Path(__file__).parent.parent / "scripts" / "build_usg_states.py"
+
+
+def _usg_script():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("build_usg_states", USG_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_usg_states_cover_the_catalogue_and_are_current():
+    idx = load_index()
+    assert idx.usg is not None and set(idx.usg) == {f.number for f in idx.figures}
+    assert _usg_script().main(["--check"]) == 0
+    na = {number for number, state in idx.usg.items() if state is None}
+    assert na == {f"22.{i}" for i in range(1, 13)} | {"23.19"}
+    assert all(state is None or (state[0] in "BMT" and state[1] in "BMT") for state in idx.usg.values())
+
+
+def test_usg_states_are_the_drawn_heights():
+    """Spot values, among them figures of the FAI generator sample (whose heights are the USG drawing's)."""
+    idx = load_index()
+    assert idx.usg["14.11"] == ("T", "T") and idx.usg["14.1"] == ("B", "B") and idx.usg["14.7"] == ("M", "M")
+    assert idx.usg["D.7"] == ("T", "B") and idx.usg["E.39"] == ("T", "M") and idx.usg["01.9"] == ("T", "T")
+    assert idx.usg["15.13"] == ("T", "T") and idx.usg["D.5"] == ("B", "T") and idx.usg["14.8"] == ("M", "M")
+    assert idx.usg["Q.8"] == ("M", "T") and idx.usg["Q.9"] == ("M", "T")  # the rulebook's Q.8, Q.9 are the drawings' Q.7, Q.8
+
+
+def test_restriction_cuts_pairs_to_the_usg_state():
+    from pyolan.f3a.unknown.usg import restrict_to_usg
+
+    rows = [fig("1.1", pairs=("BB", "MM", "TT")), fig("1.2", pairs=("BB", "MM")), fig("1.3", pairs=("BB", "MM")),
+            fig("1.4", pairs=("TT",))]
+    plain = index(*rows)
+    assert restrict_to_usg(plain) is plain  # no states attached: not restricted
+    states = {"1.1": ("M", "M"), "1.2": None, "1.3": ("T", "T")}
+    cut = restrict_to_usg(FigureIndex(plain.version, plain.edition, plain.heights_source, plain.figures, states))
+    by = cut.by_number()
+    assert [str(p.entry + p.exit) for p in by["1.1"].variants[0].pairs] == ["MM"]
+    assert [str(p.entry + p.exit) for p in by["1.2"].variants[0].pairs] == ["BB", "MM"]  # NA: every pair stays
+    assert by["1.3"].variants[0].pairs == ()  # the drawn pair is not one of ours: the figure has none left
+    assert "1.4" not in by  # not offered by the USG at all
+
+
+def test_generated_figures_are_in_the_usg_state():
+    idx = load_index()
+    generator = UnknownGenerator(Settings())
+    for seed in range(60):
+        for f in generator.generate(seed).figures:
+            state = idx.usg[f.number]
+            assert state is None or (f.entry_height, f.exit_height) == state, (seed, f.number)
+    off = UnknownGenerator(Settings(usg_only=False))
+    assert any(
+        idx.usg[f.number] is not None and (f.entry_height, f.exit_height) != idx.usg[f.number]
+        for seed in range(60) for f in off.generate(seed).figures
+    )  # without the restriction the layout's other pairs are drawn
+
+
+def test_a_vertical_eight_from_top_never_starts_in_the_middle():
+    """The reported figure: 14.11-14.16 (vertical eight from top) was drawn with the pair MM, starting at middle height."""
+    idx = load_index()
+    from pyolan.f3a.unknown.search import Table
+
+    for usg_only, expected in ((False, {"TT", "MM"}), (True, {"TT"})):
+        table = Table(idx, Settings(usg_only=usg_only))
+        for number in ("14.11", "14.12", "14.13", "14.14", "14.15", "14.16"):
+            figure = table.index.by_number()[number]
+            assert {p.entry + p.exit for v in figure.variants for p in v.pairs} == expected, (usg_only, number)
+
+
+def test_the_restriction_is_a_setting_and_explained():
+    assert Settings().usg_only and not Settings(usg_only=False).usg_only
+    assert generate_unknown(Settings(), 4).numbers != generate_unknown(Settings(usg_only=False), 4).numbers
+    idx = load_index()
+    groups = {f.group for f in idx.figures} - {"10", "F"}  # a centre figure of group 10, then a half Cuban eight
+    only = Settings(count=2, k_min=0, k_max=12, k6=(0, 2), k5=(0, 2), exclude_groups=frozenset(groups))
+    UnknownGenerator(only.replace(usg_only=False))
+    with pytest.raises(InfeasibleError, match="the USG heights"):
+        UnknownGenerator(only)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        Settings(),
+        scaled(11, *target_k(46)),
+        scaled(9, 22, 28),
+        scaled(21, 88, 96),
+        Settings(require=frozenset({"spin", "rolling_circle"})),
+        Settings(require=frozenset({"spin", "stall_turn", "rolling_circle", "roll"})),
+    ],
+)
+def test_the_fai_presets_still_generate_under_the_usg_restriction(settings):
+    generator = UnknownGenerator(settings)
+    for seed in range(20):
+        unknown = generator.generate(seed)
+        assert settings.k_min <= unknown.total_k <= settings.k_max and len(unknown.figures) == settings.count
+    assert generator.generate(0).generator_version == 3
+
+
+# ------------------------------------------------------------------ similar manoeuvres (feedback 2026-12-06)
+
+SIMILAR_SCRIPT = Path(__file__).parent.parent / "scripts" / "build_similar_counts.py"
+
+
+def _counts(unknown, family):
+    from pyolan.f3a.unknown.search import count_of
+
+    idx = load_index()
+    by = idx.by_number()
+    return [count_of(idx, by[n], family) for n in unknown.numbers]
+
+
+def test_similar_counts_are_current_and_read_from_the_elements():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("build_similar_counts", SIMILAR_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.main(["--check"]) == 0
+    counts = load_index().similar
+    assert counts["16.2"] == {"stall_turn": 2}  # Figure M: two stall turns that its words do not mention
+    assert counts["26.1"] == {"stall_turn": 2} and counts["26.5"] == {"stall_turn": 1}  # Figure N
+    assert counts["28.3"] == {"stall_turn": 2}  # Figure H
+    assert counts["20.1"] == {"stall_turn": 1} and counts["H.7"] == {"stall_turn": 1}
+    assert counts["19.3"] == {"spin": 1} and counts["G.1"] == {"spin": 1} and counts["J.40"] == {"spin": 1}  # an opposite spin is one
+    assert "14.1" not in counts
+
+
+def test_no_more_than_two_stall_turns_and_two_spins_and_none_in_a_row():
+    generator = UnknownGenerator(Settings())
+    for seed in range(150):
+        unknown = generator.generate(seed)
+        stalls, spins = _counts(unknown, "stall_turn"), _counts(unknown, "spin")
+        assert sum(stalls) <= 2 and sum(spins) <= 2, seed
+        for family in (stalls, spins):
+            assert not any(a and b for a, b in zip(family, family[1:])), seed
+
+
+def test_the_similar_rules_are_settings():
+    loose = Settings(usg_only=False, max_stall_turns=None, max_spins=None, no_consecutive=frozenset())
+    generator = UnknownGenerator(loose)
+    seen = [generator.generate(seed) for seed in range(150)]
+    assert any(sum(_counts(u, "stall_turn")) > 2 for u in seen)
+    assert any(sum(a and b for a, b in zip(_counts(u, "spin"), _counts(u, "spin")[1:])) for u in seen)
+    three = UnknownGenerator(Settings(max_stall_turns=3))
+    assert max(sum(_counts(three.generate(seed), "stall_turn")) for seed in range(150)) == 3
+    none = UnknownGenerator(Settings(max_stall_turns=0, max_spins=0))
+    assert all(sum(_counts(none.generate(seed), "stall_turn")) == 0 for seed in range(30))
+
+
+def test_the_similar_settings_are_checked():
+    with pytest.raises(ValueError, match="unknown tags"):
+        Settings(no_consecutive=frozenset({"loop"}))
+    with pytest.raises(ValueError, match="cannot also be capped"):
+        Settings(require=frozenset({"stall_turn"}), max_stall_turns=0)
+    with pytest.raises(ValueError, match="must not be negative"):
+        Settings(max_spins=-1)
+
+
+def test_a_synthetic_index_counts_one_for_a_tagged_figure():
+    rows = [fig("1.1", kind="centre", tags=("stall_turn",)), fig("1.2", kind="centre", tags=("stall_turn",)),
+            fig("1.3", kind="centre"), fig("2.1", kind="turnaround", tags=("stall_turn",)),
+            fig("2.2", kind="turnaround")]
+    idx = index(*rows)
+    s = small(3, max_stall_turns=1, size_match=False)
+    for seed in range(30):
+        unknown = generate_unknown(s, seed, idx)
+        assert sum("stall_turn" in f.tags for f in unknown.figures) <= 1
+        assert not any("stall_turn" in a.tags and "stall_turn" in b.tags for a, b in zip(unknown.figures, unknown.figures[1:]))
