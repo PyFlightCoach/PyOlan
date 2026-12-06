@@ -168,4 +168,8 @@ The setting `usg_only` (on by default) then keeps each figure to the entry and e
 official USG generator gives it (its drawing's, `src/pyolan/data/f3a_usg_states.json`, built by
 `scripts/build_usg_states.py`; NA for the rolling circles and 23.19), so a figure is drawn only at
 height pairs that are in both sets. `usg_only=False` draws every pair our layout can fly.
+Three more settings keep an unknown from repeating itself: `max_stall_turns` (default 2, counted
+inside figures: Figure M, N and H hold two), `max_spins` (default 2) and `no_consecutive` (default
+spin and stall turn: such a figure never follows one with the same). The counts are data,
+`src/pyolan/data/f3a_similar_counts.json`, built by `scripts/build_similar_counts.py`.
 Plan: `docs/plans/f3a-unknown-generator.md` in FCScoreFuture.

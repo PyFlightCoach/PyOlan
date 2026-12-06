@@ -26,6 +26,7 @@ from .usg import restrict_to_usg
 from .size import Edge, block_count, edges as figure_edges, first_edges
 
 MAX_ATTEMPTS = 200
+COUNTED = ("stall_turn", "spin")
 
 
 class InfeasibleError(ValueError):
@@ -34,6 +35,21 @@ class InfeasibleError(ValueError):
 
 def family_mask(figure: IndexFigure, require: tuple[str, ...]) -> int:
     return sum(1 << i for i, name in enumerate(require) if figure.group in FAMILIES[name])
+
+
+def count_of(index: FigureIndex, figure: IndexFigure, family: str) -> int:
+    """How many stall turns (``stall_turn``) or spins (``spin``) the figure holds.
+
+    From the packaged counts; an index with none counts one for a figure with the tag.
+    """
+    if index.similar is None:
+        return int(family in figure.tags)
+    return index.similar.get(figure.number, {}).get(family, 0)
+
+
+def has_tag(index: FigureIndex, figure: IndexFigure, tag: str) -> bool:
+    """Whether the figure has the tag; stall turns and spins are counted in the figure's elements (``count_of``)."""
+    return count_of(index, figure, tag) > 0 if tag in COUNTED else tag in figure.tags
 
 
 def allowed(figure: IndexFigure, settings: Settings, slot: int) -> bool:
@@ -221,6 +237,9 @@ def sample(table: Table, rng: random.Random) -> list[tuple[IndexFigure, int, int
     used: set[str] = set()
     per_group: dict[tuple[str, str], int] = defaultdict(int)
     chosen = []
+    totals = {"stall_turn": 0, "spin": 0}
+    caps = {"stall_turn": s.max_stall_turns, "spin": s.max_spins}
+    before: frozenset[str] = frozenset()  # the no_consecutive tags of the figure before
     for slot in range(s.count):
         kind = s.slot_kind(slot)
         limit = s.max_per_group_centre if kind == "centre" else s.max_per_group_turnaround
@@ -228,6 +247,8 @@ def sample(table: Table, rng: random.Random) -> list[tuple[IndexFigure, int, int
             c for c in table.candidates(slot, state)
             if c[0].number not in used
             and (limit is None or c[0].group in s.group_limit_exempt or per_group[kind, c[0].group] < limit)
+            and not (before & {t for t in s.no_consecutive if has_tag(table.index, c[0], t)})
+            and all(caps[f] is None or totals[f] + count_of(table.index, c[0], f) <= caps[f] for f in totals)
         ]
         if not options:
             return None
@@ -241,6 +262,9 @@ def sample(table: Table, rng: random.Random) -> list[tuple[IndexFigure, int, int
         figure, enter, leave, awkward = options[rng.randrange(len(options))]
         chosen.append((figure, enter, leave, awkward))
         used.add(figure.number)
+        before = frozenset(t for t in s.no_consecutive if has_tag(table.index, figure, t))
+        for f in totals:
+            totals[f] += count_of(table.index, figure, f)
         per_group[kind, figure.group] += 1
         state = (leave, state[1] + figure.k, state[2] + int(figure.k == 6), state[3] + int(figure.k == 5),
                  state[4] | family_mask(figure, table.require))

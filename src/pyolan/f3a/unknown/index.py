@@ -137,6 +137,8 @@ class FigureIndex:
     # The USG generator's entry and exit height of each figure, from its drawings (``usg.py``);
     # ``None`` when the index has none (a synthetic one), which leaves it unrestricted.
     usg: dict[str, UsgState] | None = field(default=None, compare=False)
+    # How many stall turns and spins each figure holds (``similar.py``); ``None``: one for a figure with the tag.
+    similar: dict[str, dict[str, int]] | None = field(default=None, compare=False)
 
     def __post_init__(self):
         numbers = [figure.number for figure in self.figures]
@@ -179,10 +181,15 @@ def load_index() -> FigureIndex:
     """The packaged index of the 2026 catalogue, with the USG generator's states attached."""
     text = files("pyolan.data").joinpath("f3a_unknown_index.json").read_text()
     index = FigureIndex.from_dict(json.loads(text))
-    return replace(index, usg=load_usg_states())
+    return replace(index, usg=load_usg_states(), similar=load_similar_counts())
 
 
 def load_usg_states() -> dict[str, UsgState]:
     """The packaged ``f3a_usg_states.json`` (``scripts/build_usg_states.py``): catalogue number -> USG heights."""
     data = json.loads(files("pyolan.data").joinpath("f3a_usg_states.json").read_text())
     return {number: None if state is None else (state[0], state[1]) for number, state in data["states"].items()}
+
+
+def load_similar_counts() -> dict[str, dict[str, int]]:
+    """The packaged ``f3a_similar_counts.json`` (``scripts/build_similar_counts.py``): number -> {family: count}."""
+    return json.loads(files("pyolan.data").joinpath("f3a_similar_counts.json").read_text())["counts"]

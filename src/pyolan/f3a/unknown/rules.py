@@ -9,7 +9,8 @@
 2. no figure twice: always on
 3. no centre figures twice from the same group, except group 23: ``max_per_group_centre``
 4. spins entered into the wind: ``spins_upwind``
-   Beside the annex, ``usg_only`` (on in the preset) keeps a figure to the entry and exit heights the
+   Beside the annex, ``max_stall_turns``, ``max_spins`` and ``no_consecutive`` keep a sequence from repeating
+   itself (feedback 2026-12-06: the annex only forbids a repeated figure and a repeated centre group), and ``usg_only`` (on in the preset) keeps a figure to the entry and exit heights the
    official USG generator gives it (feedback 2026-12-06), cutting our feasible pairs to the intersection
 5. three K6 and 6. four K5: ``k6``, ``k5``
 7. 17 figures, 9 centre (5 upwind, 4 downwind) and 8 turnaround (4 left, 4 right): ``count``;
@@ -32,6 +33,9 @@ FAMILIES: dict[str, frozenset[str]] = {
     "rolling_circle": frozenset({"22"}),
     "roll": frozenset({"23"}),
 }
+# Families whose figures a sequence may hold only so many of (``max_stall_turns``, ``max_spins``), and the tags
+# ``no_consecutive`` may name.
+TAGS = ("spin", "stall_turn", "knife_edge", "snap", "rolling", "inverted_entry")
 WEIGHTINGS = ("group", "figure")
 SIZE_RULES = ("fit", "extent")
 FAI_COUNT = 17
@@ -63,6 +67,9 @@ class Settings:
     size_margin: float = 10.0  # metres of room "fit" keeps in each join beyond what the layout needs (D18: the table is sharp to about 10 m)
     join_space: float = 300.0  # "extent" only: half the extent of each figure at a join, together, at most this
     size_step: float | None = None  # metres: the size block; None is 20 for "fit" and 50 for "extent"
+    max_stall_turns: int | None = 2  # stall turns in the whole sequence, counted inside figures (Figure N and Figure H hold two)
+    max_spins: int | None = 2  # spins in the whole sequence
+    no_consecutive: frozenset[str] = frozenset({"spin", "stall_turn"})  # a figure with one of these tags may not follow one with the same
     weighting: str = "group"  # "group": each group equally likely at each slot (D8); "figure": each figure
     max_duration: float | None = None  # seconds, total of the template durations
     max_figure_duration: float | None = None
@@ -85,6 +92,13 @@ class Settings:
             raise ValueError(f"size_rule must be one of {SIZE_RULES}")
         if self.size_margin < 0:
             raise ValueError("size_margin must not be negative")
+        for name in ("max_stall_turns", "max_spins"):
+            if getattr(self, name) is not None and getattr(self, name) < 0:
+                raise ValueError(f"{name} must not be negative")
+        if self.no_consecutive - set(TAGS):
+            raise ValueError(f"no_consecutive names unknown tags {sorted(self.no_consecutive - set(TAGS))}; known: {list(TAGS)}")
+        if ("stall_turn" in self.require and self.max_stall_turns == 0) or ("spin" in self.require and self.max_spins == 0):
+            raise ValueError("a required family cannot also be capped at none")
         if self.weighting not in WEIGHTINGS:
             raise ValueError(f"weighting must be one of {WEIGHTINGS}")
         if self.first_direction not in ("upwind", "downwind"):

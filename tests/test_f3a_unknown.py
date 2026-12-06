@@ -687,3 +687,75 @@ def test_the_fai_presets_still_generate_under_the_usg_restriction(settings):
         unknown = generator.generate(seed)
         assert settings.k_min <= unknown.total_k <= settings.k_max and len(unknown.figures) == settings.count
     assert generator.generate(0).generator_version == 3
+
+
+# ------------------------------------------------------------------ similar manoeuvres (feedback 2026-12-06)
+
+SIMILAR_SCRIPT = Path(__file__).parent.parent / "scripts" / "build_similar_counts.py"
+
+
+def _counts(unknown, family):
+    from pyolan.f3a.unknown.search import count_of
+
+    idx = load_index()
+    by = idx.by_number()
+    return [count_of(idx, by[n], family) for n in unknown.numbers]
+
+
+def test_similar_counts_are_current_and_read_from_the_elements():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("build_similar_counts", SIMILAR_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.main(["--check"]) == 0
+    counts = load_index().similar
+    assert counts["16.2"] == {"stall_turn": 2}  # Figure M: two stall turns that its words do not mention
+    assert counts["26.1"] == {"stall_turn": 2} and counts["26.5"] == {"stall_turn": 1}  # Figure N
+    assert counts["28.3"] == {"stall_turn": 2}  # Figure H
+    assert counts["20.1"] == {"stall_turn": 1} and counts["H.7"] == {"stall_turn": 1}
+    assert counts["19.3"] == {"spin": 1} and counts["G.1"] == {"spin": 1} and counts["J.40"] == {"spin": 1}  # an opposite spin is one
+    assert "14.1" not in counts
+
+
+def test_no_more_than_two_stall_turns_and_two_spins_and_none_in_a_row():
+    generator = UnknownGenerator(Settings())
+    for seed in range(150):
+        unknown = generator.generate(seed)
+        stalls, spins = _counts(unknown, "stall_turn"), _counts(unknown, "spin")
+        assert sum(stalls) <= 2 and sum(spins) <= 2, seed
+        for family in (stalls, spins):
+            assert not any(a and b for a, b in zip(family, family[1:])), seed
+
+
+def test_the_similar_rules_are_settings():
+    loose = Settings(usg_only=False, max_stall_turns=None, max_spins=None, no_consecutive=frozenset())
+    generator = UnknownGenerator(loose)
+    seen = [generator.generate(seed) for seed in range(150)]
+    assert any(sum(_counts(u, "stall_turn")) > 2 for u in seen)
+    assert any(sum(a and b for a, b in zip(_counts(u, "spin"), _counts(u, "spin")[1:])) for u in seen)
+    three = UnknownGenerator(Settings(max_stall_turns=3))
+    assert max(sum(_counts(three.generate(seed), "stall_turn")) for seed in range(150)) == 3
+    none = UnknownGenerator(Settings(max_stall_turns=0, max_spins=0))
+    assert all(sum(_counts(none.generate(seed), "stall_turn")) == 0 for seed in range(30))
+
+
+def test_the_similar_settings_are_checked():
+    with pytest.raises(ValueError, match="unknown tags"):
+        Settings(no_consecutive=frozenset({"loop"}))
+    with pytest.raises(ValueError, match="cannot also be capped"):
+        Settings(require=frozenset({"stall_turn"}), max_stall_turns=0)
+    with pytest.raises(ValueError, match="must not be negative"):
+        Settings(max_spins=-1)
+
+
+def test_a_synthetic_index_counts_one_for_a_tagged_figure():
+    rows = [fig("1.1", kind="centre", tags=("stall_turn",)), fig("1.2", kind="centre", tags=("stall_turn",)),
+            fig("1.3", kind="centre"), fig("2.1", kind="turnaround", tags=("stall_turn",)),
+            fig("2.2", kind="turnaround")]
+    idx = index(*rows)
+    s = small(3, max_stall_turns=1, size_match=False)
+    for seed in range(30):
+        unknown = generate_unknown(s, seed, idx)
+        assert sum("stall_turn" in f.tags for f in unknown.figures) <= 1
+        assert not any("stall_turn" in a.tags and "stall_turn" in b.tags for a, b in zip(unknown.figures, unknown.figures[1:]))
