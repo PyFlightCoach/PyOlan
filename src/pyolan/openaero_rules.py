@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from importlib.resources import files
 from typing import Iterable
@@ -184,6 +184,8 @@ class RuleSet:
     k_rules: dict[str, int] = field(default_factory=dict)  # figure K set by the rules
     figure_letters: str = ""
     seq_checks: dict[str, re.Pattern] = field(default_factory=dict)
+    _conv_cache: dict[tuple[str, str], str] = field(default_factory=dict, repr=False)
+    _figure_cache: dict[tuple[str, int], tuple[Alert, ...]] = field(default_factory=dict, repr=False)
 
     # ---- per figure -----------------------------------------------------------
     def allowed(self, aresti: str) -> bool:
@@ -192,6 +194,15 @@ class RuleSet:
     def figure_alerts(self, fig: CheckFigure, nr: int = 1) -> list[Alert]:
         """The alerts of one (not additional) figure: catalogue rules, allowed
         elements, the base figure's rules and per figure group limits."""
+        key = (fig.check_line, fig.total_k)
+        cached = self._figure_cache.get(key)
+        if cached is None:
+            cached = tuple(self._figure_alerts(fig))
+            if len(self._figure_cache) < 200_000:
+                self._figure_cache[key] = cached
+        return [replace(a, figures=(nr,)) if a.figures else a for a in cached]
+
+    def _figure_alerts(self, fig: CheckFigure, nr: int = 1) -> list[Alert]:
         alerts = catalogue_alerts(fig, nr)
         k_fig = fig.total_k
         group_fig: dict[str, list[str]] = {}
@@ -220,15 +231,21 @@ class RuleSet:
                 alerts.append(Alert("maxperfig", f"maximum K {k.maxperfig} per figure", (nr,), "k"))
         return alerts
 
-    def _convert(self, conv: str, check: list[str]) -> list[str]:
-        out = list(check)
-        for c in self.convs.get(conv, []):
-            if c.full_figure:
-                continue  # only used in allow-defrules
-            for m, part in enumerate(out):
-                if part not in (" ", ",", ";"):
-                    out[m] = c.regex.sub(c.replace, part)
+    def _convert_element(self, conv: str, part: str) -> str:
+        key = (conv, part)
+        out = self._conv_cache.get(key)
+        if out is None:
+            out = part
+            for c in self.convs.get(conv, []):
+                if not c.full_figure:  # full figure conversions: allow-defrules only
+                    out = c.regex.sub(c.replace, out)
+            self._conv_cache[key] = out
         return out
+
+    def _convert(self, conv: str, check: list[str]) -> list[str]:
+        """Every conversion of conv applied to each element in turn (the result
+        depends on the element alone, so it is cached)."""
+        return [p if p in (" ", ",", ";") else self._convert_element(conv, p) for p in check]
 
     def _apply(self, rule: Rule, check: list[str], line: str) -> int:
         """How many times the rule is broken (OpenAero alerts once for every roll
