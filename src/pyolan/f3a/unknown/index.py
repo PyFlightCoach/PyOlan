@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from importlib.resources import files
 
@@ -92,6 +92,11 @@ class Fit:
     awkward: bool = False
 
 
+# What the USG generator allows a figure: its drawn (entry, exit) heights such as ``("B", "T")``, or
+# ``None`` where the USG leaves the heights open (NA: the rolling circles and reverse knife-edge flight).
+UsgState = tuple[str, str] | None
+
+
 @dataclass(frozen=True)
 class Variant:
     entry: str  # level attitude at entry, "U" or "I"
@@ -129,6 +134,11 @@ class FigureIndex:
     edition: str
     heights_source: str
     figures: tuple[IndexFigure, ...]
+    # The USG generator's entry and exit height of each figure, from its drawings (``usg.py``);
+    # ``None`` when the index has none (a synthetic one), which leaves it unrestricted.
+    usg: dict[str, UsgState] | None = field(default=None, compare=False)
+    # How many stall turns and spins each figure holds (``similar.py``); ``None``: one for a figure with the tag.
+    similar: dict[str, dict[str, int]] | None = field(default=None, compare=False)
 
     def __post_init__(self):
         numbers = [figure.number for figure in self.figures]
@@ -168,6 +178,18 @@ class FigureIndex:
 
 @lru_cache(maxsize=1)
 def load_index() -> FigureIndex:
-    """The packaged index of the 2026 catalogue."""
+    """The packaged index of the 2026 catalogue, with the USG generator's states attached."""
     text = files("pyolan.data").joinpath("f3a_unknown_index.json").read_text()
-    return FigureIndex.from_dict(json.loads(text))
+    index = FigureIndex.from_dict(json.loads(text))
+    return replace(index, usg=load_usg_states(), similar=load_similar_counts())
+
+
+def load_usg_states() -> dict[str, UsgState]:
+    """The packaged ``f3a_usg_states.json`` (``scripts/build_usg_states.py``): catalogue number -> USG heights."""
+    data = json.loads(files("pyolan.data").joinpath("f3a_usg_states.json").read_text())
+    return {number: None if state is None else (state[0], state[1]) for number, state in data["states"].items()}
+
+
+def load_similar_counts() -> dict[str, dict[str, int]]:
+    """The packaged ``f3a_similar_counts.json`` (``scripts/build_similar_counts.py``): number -> {family: count}."""
+    return json.loads(files("pyolan.data").joinpath("f3a_similar_counts.json").read_text())["counts"]

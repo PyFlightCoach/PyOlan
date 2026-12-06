@@ -34,7 +34,7 @@ from pyolan.f3a.unknown import Settings, UnknownGenerator, load_catalogue, seque
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "data" / "f3a" / "rulebook_2026.json"
-SET_FIELDS = {"group_limit_exempt", "require", "exclude_groups", "exclude_numbers", "exclude_tags"}
+SET_FIELDS = {"group_limit_exempt", "require", "exclude_groups", "exclude_numbers", "exclude_tags", "no_consecutive"}
 
 
 def parse_seeds(text: str) -> list[int]:

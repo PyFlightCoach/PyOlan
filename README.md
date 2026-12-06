@@ -164,4 +164,12 @@ It runs on the packaged index `src/pyolan/data/f3a_unknown_index.json`: K, group
 turnaround, attitudes, the (entry, exit) height pairs our layout derived, template duration.
 Rebuild it with `scripts/build_unknown_index.py --heights <figure-heights run>` (the run is
 FlightAnalysis `scripts/figure_heights_catalogue.py`); the heights are ours, not the rulebook's.
+The setting `usg_only` (on by default) then keeps each figure to the entry and exit heights the
+official USG generator gives it (its drawing's, `src/pyolan/data/f3a_usg_states.json`, built by
+`scripts/build_usg_states.py`; NA for the rolling circles and 23.19), so a figure is drawn only at
+height pairs that are in both sets. `usg_only=False` draws every pair our layout can fly.
+Three more settings keep an unknown from repeating itself: `max_stall_turns` (default 2, counted
+inside figures: Figure M, N and H hold two), `max_spins` (default 2) and `no_consecutive` (default
+spin and stall turn: such a figure never follows one with the same). The counts are data,
+`src/pyolan/data/f3a_similar_counts.json`, built by `scripts/build_similar_counts.py`.
 Plan: `docs/plans/f3a-unknown-generator.md` in FCScoreFuture.

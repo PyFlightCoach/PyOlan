@@ -197,8 +197,8 @@ def test_figure_n_pairs_its_uprights():
     assert len(figs) == 2
     for fig in figs:
         assert kinds(fig) == [
-            "loop", "roll+", "stallturn", "loop", "line", "loop", "roll+", "stallturn", "roll", "loop",
-        ]
+            "loop", "roll+", "stallturn", "line", "loop", "line", "loop", "roll+", "stallturn", "roll", "loop",
+        ]  # the line after the first stall turn is not a centre mark (feedback 2026-12-06)
     assert kinds(figures("26.5")[0]) == [
         "loop", "roll+", "loop", "roll", "loop", "roll+", "stallturn", "roll", "loop",
     ]

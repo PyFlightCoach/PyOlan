@@ -25,7 +25,7 @@ from pyolan.f3a import F3AParseError
 from pyolan.f3a import parse_f3a_description as _parse_f3a_description
 from pyolan.f3a.normalise import normalise, normalise_number, split_description
 from pyolan.f3a.rolls import parse_roll
-from pyolan.f3a.steps import FREE_VERTICAL
+from pyolan.f3a.steps import AFTER_STALL_LINE, FREE_VERTICAL
 
 
 SIZES = ("line_length", "loop_radius")
@@ -339,7 +339,12 @@ def test_figure_n_verticals_have_lengths_of_their_own(number):
         if number in ("26.1", "26.4"):
             # up, (45 degree line), up with a half roll, down: three rolled verticals
             assert len(free) == len(rolls) == 3
-            assert [e.kind for e in fig.elements].count("line") == 1  # the 45 degree line
+            kinds = [e.kind for e in fig.elements]
+            assert kinds.count("line") == 2  # the 45 degree line and the downline after the first stall turn
+            # feedback 2026-12-06: the first stall turn is followed by a vertical line, then the 1/8 loop
+            after = kinds.index("stallturn") + 1
+            assert kinds[after:after + 2] == ["line", "loop"]
+            assert fig.elements[after].kwargs["length"] == AFTER_STALL_LINE
         else:
             # full roll up, snap on the 45 degree line, 1 1/4 snap up, 1/4 roll down
             assert len(rolls) == 4 and len(free) == 3
