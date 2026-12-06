@@ -729,11 +729,15 @@ def test_no_more_than_two_stall_turns_and_two_spins_and_none_in_a_row():
 
 
 def test_the_similar_rules_are_settings():
-    loose = Settings(usg_only=False, max_stall_turns=None, max_spins=None, no_consecutive=frozenset())
+    # avoid_awkward off: a spin that loses height only starts and ends clean from the top to the bottom, so two
+    # spins in a row (bottom exit, top entry) need an awkward pair (feedback 2026-12-06, spin_min_drop)
+    loose = Settings(usg_only=False, max_stall_turns=None, max_spins=None, no_consecutive=frozenset(), avoid_awkward=False)
     generator = UnknownGenerator(loose)
     seen = [generator.generate(seed) for seed in range(150)]
     assert any(sum(_counts(u, "stall_turn")) > 2 for u in seen)
-    assert any(sum(a and b for a, b in zip(_counts(u, "spin"), _counts(u, "spin")[1:])) for u in seen)
+    # two spins in a row now need two awkward pairs (top to middle, then middle to bottom): about 1 seed in 500
+    assert any(sum(a and b for a, b in zip(_counts(u, "spin"), _counts(u, "spin")[1:]))
+               for u in map(generator.generate, range(150, 700)))
     three = UnknownGenerator(Settings(max_stall_turns=3))
     assert max(sum(_counts(three.generate(seed), "stall_turn")) for seed in range(150)) == 3
     none = UnknownGenerator(Settings(max_stall_turns=0, max_spins=0))
@@ -759,3 +763,16 @@ def test_a_synthetic_index_counts_one_for_a_tagged_figure():
         unknown = generate_unknown(s, seed, idx)
         assert sum("stall_turn" in f.tags for f in unknown.figures) <= 1
         assert not any("stall_turn" in a.tags and "stall_turn" in b.tags for a, b in zip(unknown.figures, unknown.figures[1:]))
+
+
+def test_the_packaged_index_flags_half_height_spins_and_tight_loops_awkward():
+    """Feedback 2026-12-06 (reach rebuilt with the layout's spin_min_drop and 0.8 minimum loop radius)."""
+    by_number = load_index().by_number()
+    for number in ("19.1", "19.12", "G.1", "G.8"):  # spins that lose height: only top to bottom is clean
+        fit = by_number[number].fit
+        assert {code: f.awkward for code, f in fit.items()} == {"TB": False, "TM": True, "MB": True}, number
+    eight = by_number["14.20"].fit  # a vertical knife-edge eight: bottom to bottom only
+    assert not eight["BB"].awkward and eight["MM"].awkward
+    assert by_number["K.11"].fit["MM"].awkward and not by_number["K.11"].fit["BB"].awkward
+    # a spin that does not lose height keeps its own flags (J.38-J.45 enter with the spin)
+    assert not by_number["J.38"].fit["TT"].awkward

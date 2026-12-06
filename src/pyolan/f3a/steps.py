@@ -608,6 +608,11 @@ def _fly(
                 items.append(RStallTurn())
                 flight.frame = _rotate(flight.frame, flight.bz, np.pi)
                 flight.theta = Fraction(3, 4)
+                if i + 1 < len(clauses) and isinstance(clauses[i + 1], Loop):
+                    # the downline from the stall turn to the loop (Figure N, 26.1-26.4: stall turn,
+                    # 1/8 knife-edge loop) is a line of the figure, not a loop that starts at the pivot
+                    items.append(RLine(length=AFTER_STALL_LINE))
+                    flight.line()
             case Spin(turns=turns, linked=linked):
                 if not isinstance(items[-1], RSpin):
                     if (
@@ -782,6 +787,7 @@ def mirror_parameters(items: list[Item]) -> dict[int, list[float]]:
 # a variable of its own (pe.<index>.line_length) instead of comparing it with the figure's
 # other lines. The number is the f3a builder's line_length, the start value.
 FREE_VERTICAL = 130.0
+AFTER_STALL_LINE = 94.0  # m; the downline between a stall turn and a loop: the builder's line_length, but a variable of its own
 
 ROLL_LINE = "roll_line_length"
 ROLL_LINE_DEFAULT = 20.0  # m; a line next to a roll that starts or ends a figure
