@@ -11,7 +11,7 @@ from .index import FigureIndex, load_index, split_state
 from .rules import Settings
 from .search import MAX_ATTEMPTS, InfeasibleError, Table, explain, sample
 
-GENERATOR_VERSION = 3  # 2: size matching by the layout's reach table (plan D18); 3: usg_only (feedback 2026-12-06)
+GENERATOR_VERSION = 4  # 2: size matching by the layout's reach table (plan D18); 3: usg_only (feedback 2026-12-06); 4: a figure falls back from its USG pair to the pairs the layout can fly (feedback 2026-12-08)
 SIZE_ROUND = 10.0  # metres: the reported size is the template extent rounded up to this
 
 
@@ -122,6 +122,16 @@ class UnknownGenerator:
             size=float(math.ceil(figure.variants[0].extent / SIZE_ROUND) * SIZE_ROUND) if s.size_match else None,
             tags=tuple(sorted(figure.tags)),
         )
+
+
+def redraw_seeds(seed: int, count: int) -> list[int]:
+    """The seeds of the redraws that follow a draw from ``seed``: a fixed sequence of the seed alone.
+
+    A caller that checks a draw (the analysis server lays it out) and draws again on failure uses
+    these, so the same seed and settings give the same result however many redraws it took.
+    """
+    rng = random.Random(seed + 2**31)
+    return [rng.randrange(2**31) for _ in range(count)]
 
 
 @lru_cache(maxsize=8)

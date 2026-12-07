@@ -73,7 +73,7 @@ class Table:
     """The reachability table of one set of settings over one index."""
 
     def __init__(self, index: FigureIndex, settings: Settings):
-        self.index = restrict_to_usg(index) if settings.usg_only else index
+        self.index = restrict_to_usg(index, settings) if settings.usg_only else index
         index = self.index
         self.settings = settings
         self.require = tuple(sorted(settings.require))

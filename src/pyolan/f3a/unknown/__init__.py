@@ -10,13 +10,14 @@ The core needs no server and no database: it runs on the packaged figure index
 settings and seed give the same unknown for the same index and generator version.
 """
 
-from .build import catalogue_from_rows, load_catalogue, sequence_from_numbers
+from .build import catalogue_from_rows, load_catalogue, load_packaged_catalogue, sequence_from_numbers
 from .generate import (
     GENERATOR_VERSION,
     GeneratedFigure,
     GeneratedUnknown,
     UnknownGenerator,
     generate_unknown,
+    redraw_seeds,
 )
 from .index import Fit, FigureIndex, IndexFigure, Pair, Variant, load_index
 from .rules import FAMILIES, Settings, fai_2026, scaled, target_k
@@ -25,6 +26,7 @@ from .search import InfeasibleError, explain, reachable_k
 __all__ = [
     "catalogue_from_rows",
     "load_catalogue",
+    "load_packaged_catalogue",
     "sequence_from_numbers",
     "FAMILIES",
     "GENERATOR_VERSION",
@@ -43,6 +45,7 @@ __all__ = [
     "generate_unknown",
     "load_index",
     "reachable_k",
+    "redraw_seeds",
     "scaled",
     "target_k",
 ]
