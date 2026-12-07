@@ -139,7 +139,7 @@ def test_deterministic_and_seed_returned():
 
 def test_result_records_provenance():
     unknown = generate_unknown(Settings(), 3)
-    assert (unknown.catalogue_edition, unknown.index_version, unknown.generator_version) == ("2026", 2, 3)
+    assert (unknown.catalogue_edition, unknown.index_version, unknown.generator_version) == ("2026", 2, 4)
     assert unknown.settings == Settings()
     assert unknown.duration == pytest.approx(sum(f.duration for f in unknown.figures), abs=0.15)
 
@@ -637,18 +637,69 @@ def test_restriction_cuts_pairs_to_the_usg_state():
     assert "1.4" not in by  # not offered by the USG at all
 
 
-def test_generated_figures_are_in_the_usg_state():
+def test_generated_figures_are_in_the_usg_state_where_it_can_be_drawn():
+    """A figure is drawn at its USG pair, unless that pair cannot be drawn: then at the layout's other pairs (decision 3)."""
+    from pyolan.f3a.unknown.size import block_count, edges
+    from pyolan.f3a.unknown.usg import restrict_figure
+
     idx = load_index()
-    generator = UnknownGenerator(Settings())
+    settings = Settings()
+    by_number = idx.by_number()
+    blocks = block_count(idx, settings)
+    generator = UnknownGenerator(settings)
+    moved = set()
     for seed in range(60):
         for f in generator.generate(seed).figures:
             state = idx.usg[f.number]
-            assert state is None or (f.entry_height, f.exit_height) == state, (seed, f.number)
+            if state is None or (f.entry_height, f.exit_height) == state:
+                continue
+            moved.add(f.number)
+            assert not edges(restrict_figure(by_number[f.number], state), settings, blocks), (seed, f.number)
+    assert moved  # the fallback is used at all
     off = UnknownGenerator(Settings(usg_only=False))
     assert any(
         idx.usg[f.number] is not None and (f.entry_height, f.exit_height) != idx.usg[f.number]
         for seed in range(60) for f in off.generate(seed).figures
     )  # without the restriction the layout's other pairs are drawn
+
+
+def test_groups_f_d_and_c_are_drawable_and_the_undrawable_stay_out():
+    """Decisions 3 and 7 (feedback 2026-12-08): the strict rule dropped F, D, C and others; 26 figures stay out."""
+    from pyolan.f3a.unknown.search import Table
+
+    idx = load_index()
+    drawn = {number for number, found in Table(idx, Settings()).edges.items() if found}
+    assert {"D.1", "D.12", "C.3", "C.4", "F.5", "F.64", "11.1", "H.7", "20.7", "14.21"} <= drawn
+    never = {"L.7", "L.8", "L.9", "L.10", "M.7", "M.8", "M.9", "M.10"}  # no pair the layout can fly alone
+    disagree = {"F.3", "F.4", "F.15", "F.16", "F.23", "F.24", "F.35", "F.36"} | {f"K.{i}" for i in range(17, 25)}
+    assert not (drawn & (never | disagree))
+
+
+def test_the_usg_pair_wins_where_it_works():
+    """Fallback never changes a figure whose USG pair can be drawn: 14.11 stays at TT."""
+    from pyolan.f3a.unknown.search import Table
+
+    table = Table(load_index(), Settings())
+    for number in ("14.11", "14.13", "14.1"):
+        figure = table.index.by_number()[number]
+        state = load_index().usg[number]
+        assert {(p.entry, p.exit) for v in figure.variants for p in v.pairs} == {tuple(state)}
+
+
+def test_a_figure_falls_back_only_when_every_pair_it_has_can_be_flown():
+    from pyolan.f3a.unknown.usg import restrict_to_usg
+
+    rows = [fig("1.1", pairs=("BB", "MM")), fig("1.2", pairs=("BB", "MM"), fit={"BB": [0, 0]}),
+            fig("1.3", pairs=("BB", "MM"), fit={"BB": [0, 0], "MM": [0, 0]})]
+    plain = index(*rows)
+    states = {"1.1": ("T", "T"), "1.2": ("T", "T"), "1.3": ("T", "T")}
+    with_states = FigureIndex(plain.version, plain.edition, plain.heights_source, plain.figures, states)
+    pairs = lambda idx, n: [p.entry + p.exit for p in idx.by_number()[n].variants[0].pairs]
+    strict = restrict_to_usg(with_states)
+    assert pairs(strict, "1.1") == pairs(strict, "1.3") == []  # strict: nothing left
+    cut = restrict_to_usg(with_states, small(2))
+    assert pairs(cut, "1.1") == ["BB", "MM"] and pairs(cut, "1.3") == ["BB", "MM"]  # no reach data, or all of it
+    assert pairs(cut, "1.2") == []  # MM has no reach: the layout cannot fly it, the figure stays out
 
 
 def test_a_vertical_eight_from_top_never_starts_in_the_middle():
@@ -667,8 +718,10 @@ def test_the_restriction_is_a_setting_and_explained():
     assert Settings().usg_only and not Settings(usg_only=False).usg_only
     assert generate_unknown(Settings(), 4).numbers != generate_unknown(Settings(usg_only=False), 4).numbers
     idx = load_index()
-    groups = {f.group for f in idx.figures} - {"10", "F"}  # a centre figure of group 10, then a half Cuban eight
-    only = Settings(count=2, k_min=0, k_max=12, k6=(0, 2), k5=(0, 2), exclude_groups=frozenset(groups))
+    # a centre figure of group 10, then F.3 or F.4: their USG pair BM cannot be flown, and nor can they fall back
+    groups = {f.group for f in idx.figures} - {"10", "F"}
+    only = Settings(count=2, k_min=0, k_max=12, k6=(0, 2), k5=(0, 2), exclude_groups=frozenset(groups),
+                    exclude_numbers=frozenset(f.number for f in idx.figures if f.group == "F" and f.number not in ("F.3", "F.4")))
     UnknownGenerator(only.replace(usg_only=False))
     with pytest.raises(InfeasibleError, match="the USG heights"):
         UnknownGenerator(only)
@@ -690,7 +743,7 @@ def test_the_fai_presets_still_generate_under_the_usg_restriction(settings):
     for seed in range(20):
         unknown = generator.generate(seed)
         assert settings.k_min <= unknown.total_k <= settings.k_max and len(unknown.figures) == settings.count
-    assert generator.generate(0).generator_version == 3
+    assert generator.generate(0).generator_version == 4
 
 
 # ------------------------------------------------------------------ similar manoeuvres (feedback 2026-12-06)
@@ -780,3 +833,20 @@ def test_the_packaged_index_flags_half_height_spins_and_tight_loops_awkward():
     assert by_number["K.11"].fit["MM"].awkward and not by_number["K.11"].fit["BB"].awkward
     # a spin that does not lose height keeps its own flags (J.38-J.45 enter with the spin)
     assert not by_number["J.38"].fit["TT"].awkward
+
+
+# ------------------------------------------------------------------ packaged catalogue and redraw seeds (feedback 2026-12-08, T)
+
+def test_the_packaged_catalogue_is_the_rulebook_fixture():
+    from pyolan.f3a.unknown import load_catalogue, load_packaged_catalogue
+
+    assert load_packaged_catalogue() == load_catalogue(DATA / "rulebook_2026.json")
+    assert set(load_packaged_catalogue()) == {f.number for f in load_index().figures}
+
+
+def test_redraw_seeds_are_a_fixed_sequence_of_the_seed():
+    from pyolan.f3a.unknown import redraw_seeds
+
+    assert redraw_seeds(7, 3) == redraw_seeds(7, 3) and redraw_seeds(7, 3)[:2] == redraw_seeds(7, 2)
+    assert redraw_seeds(7, 3) != redraw_seeds(8, 3) and len(set(redraw_seeds(7, 3) + [7])) == 4
+    assert all(0 <= s < 2**31 for s in redraw_seeds(7, 3))

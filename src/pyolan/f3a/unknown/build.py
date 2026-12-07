@@ -6,14 +6,18 @@ number's catalogue line with ``parse_f3a_description`` (an Option stays an Optio
 figure a unique short name and returns a positioned ``schemas.aresti.Sequence`` ready for
 ``flightanalysis.layout.layout_sequence``.
 
-The catalogue words are not packaged with PyOlan (the figure index holds measurements only), so
-they are passed in: the rows of a database ``catalogue_figures`` table, or the rulebook fixture
-``tests/data/f3a/rulebook_2026.json`` that the tests and the bulk layout script read.
+The figure index holds measurements only, so the catalogue words are passed in: the rows of a
+database ``catalogue_figures`` table, the rulebook fixture ``tests/data/f3a/rulebook_2026.json``
+that the tests and the bulk layout script read, or ``load_packaged_catalogue()``, the packaged copy
+of that fixture (``pyolan/data/f3a_catalogue.json``, kept equal to it by a test) that the analysis
+server uses to lay a generated unknown out before it hands it on.
 """
 
 from __future__ import annotations
 
 import json
+from functools import lru_cache
+from importlib.resources import files
 from collections.abc import Iterable, Mapping, Sequence as Seq
 from pathlib import Path
 
@@ -32,6 +36,12 @@ def catalogue_from_rows(rows: Iterable[Mapping]) -> dict[str, tuple[str, int]]:
 def load_catalogue(path: str | Path) -> dict[str, tuple[str, int]]:
     """Read a JSON list of ``{"number", "text", "k"}`` rows, for example the rulebook fixture."""
     return catalogue_from_rows(json.loads(Path(path).read_text()))
+
+
+@lru_cache(maxsize=1)
+def load_packaged_catalogue() -> dict[str, tuple[str, int]]:
+    """The 2026 catalogue wording packaged with PyOlan (a copy of the rulebook fixture)."""
+    return catalogue_from_rows(json.loads(files("pyolan.data").joinpath("f3a_catalogue.json").read_text()))
 
 
 def sequence_from_numbers(numbers: Seq[str], catalogue: Catalogue, name: str = "unknown",
